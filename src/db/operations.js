@@ -9,6 +9,7 @@ import {
   PAYMENT_METHODS,
   SYNC_STATUS,
   TRANSACTION_STATUS,
+  WALLET_TYPES,
 } from './db';
 
 export const TAKEAWAY_FEE_AMOUNT = 1000;
@@ -247,10 +248,18 @@ export async function getTodayExpenses(referenceDate = new Date()) {
  * Menghitung ringkasan keuangan harian secara live dari IndexedDB.
  */
 export async function getTodaySummary(referenceDate = new Date()) {
-  const [allTransactions, allExpenses, allKasbons] = await Promise.all([
+  const [
+    allTransactions,
+    allExpenses,
+    allKasbons,
+    allOtherIncomes,
+    allTransfers,
+  ] = await Promise.all([
     db.transactions.toArray(),
     db.expenses.toArray(),
     db.kasbons.toArray(),
+    db.other_incomes.toArray(),
+    db.wallet_transfers.toArray(),
   ]);
 
   const todayAllTx = allTransactions.filter((tx) =>
@@ -331,6 +340,23 @@ export async function getTodaySummary(referenceDate = new Date()) {
     )
     .reduce((sum, k) => sum + (Number(k.paid_amount || k.amount) || 0), 0);
 
+  let laciOtherIncomes = 0;
+  let otherIncomeRevenueToday = 0;
+  for (const inc of allOtherIncomes) {
+    if (!isSameLocalDay(inc.created_at, referenceDate)) continue;
+    const amt = Number(inc.amount) || 0;
+    if (inc.source === EXPENSE_SOURCES.LACI) laciOtherIncomes += amt;
+    if (inc.category !== 'modal') otherIncomeRevenueToday += amt;
+  }
+
+  let laciTransferDelta = 0;
+  for (const tr of allTransfers) {
+    if (!isSameLocalDay(tr.created_at, referenceDate)) continue;
+    const amt = Number(tr.amount) || 0;
+    if (tr.to_wallet === WALLET_TYPES.LACI) laciTransferDelta += amt;
+    if (tr.from_wallet === WALLET_TYPES.LACI) laciTransferDelta -= amt;
+  }
+
   return {
     transactionCount: todayCompletedTx.length,
     voidedCount: todayVoidedTx.length,
@@ -349,8 +375,11 @@ export async function getTodaySummary(referenceDate = new Date()) {
     priveExpenses,
     kasbonExpenses,
     laciKasbonRepayments,
+    laciOtherIncomes,
+    otherIncomeRevenueToday,
+    laciTransferDelta,
     warungExpenses,
-    netCash,
+    netCash: netCash + otherIncomeRevenueToday,
   };
 }
 

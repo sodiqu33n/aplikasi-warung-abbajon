@@ -66,6 +66,18 @@ export const KASBON_STATUS = Object.freeze({
   LUNAS: 'lunas',
 });
 
+export const OTHER_INCOME_CATEGORIES = Object.freeze({
+  BORONGAN: 'borongan',
+  MODAL: 'modal',
+  LAINNYA: 'lainnya',
+});
+
+export const WALLET_TYPES = Object.freeze({
+  LACI: 'laci',
+  TRANSFER: 'transfer',
+  QRIS_OJOL: 'qris_ojol',
+});
+
 /**
  * Daftar seluruh tabel operasional yang wajib memiliki:
  * id (UUID v4), created_at, updated_at, dan sync_status ('pending' | 'synced').
@@ -82,6 +94,9 @@ export const OPERATIONAL_TABLES = Object.freeze([
   'attendances',
   'kasbons',
   'payrolls',
+  'other_incomes',
+  'wallet_transfers',
+  'recurring_bills',
 ]);
 
 /**
@@ -142,6 +157,38 @@ class WarungAbbajonDB extends Dexie {
         'id, borrower_type, employee_id, status, source, created_at, updated_at, sync_status',
       payrolls:
         'id, employee_id, period_start, period_end, created_at, updated_at, sync_status',
+    });
+
+    // Versi 3 — Tahap 6: Pemasukan Lain, Pindah Saldo Dompet, Tagihan Rutin, & Open Bill (Bayar Nanti)
+    this.version(3).stores({
+      menus:
+        'id, name, category, price, is_active, sort_order, created_at, updated_at, sync_status',
+      toppings:
+        'id, name, price, is_active, sort_order, created_at, updated_at, sync_status',
+      transactions:
+        'id, order_type, payment_method, total_amount, status, cashier_id, created_at, updated_at, sync_status',
+      transaction_items:
+        'id, transaction_id, menu_id, created_at, updated_at, sync_status',
+      expenses:
+        'id, item_name, category, amount, source, created_at, updated_at, sync_status',
+      daily_closings: 'id, date, created_at, updated_at, sync_status',
+      expense_templates:
+        'id, name, default_category, is_active, sort_order, created_at, updated_at, sync_status',
+      employees:
+        'id, name, position, pay_type, is_active, created_at, updated_at, sync_status',
+      attendances:
+        'id, employee_id, date, [employee_id+date], status, created_at, updated_at, sync_status',
+      kasbons:
+        'id, borrower_type, employee_id, status, source, created_at, updated_at, sync_status',
+      payrolls:
+        'id, employee_id, period_start, period_end, created_at, updated_at, sync_status',
+      other_incomes:
+        'id, category, source, created_at, updated_at, sync_status',
+      wallet_transfers:
+        'id, from_wallet, to_wallet, created_at, updated_at, sync_status',
+      recurring_bills:
+        'id, due_day, is_active, created_at, updated_at, sync_status',
+      open_bills: 'id, label, created_at, updated_at',
     });
 
     // Otomatis isi UUID v4, created_at, updated_at, dan sync_status pada semua tabel operasional

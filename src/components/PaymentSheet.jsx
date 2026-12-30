@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import {
   Banknote,
   Bike,
+  BookmarkPlus,
   CheckCircle2,
   Minus,
   Package,
@@ -27,17 +28,21 @@ export function PaymentSheet({
   cartItems,
   orderType,
   includeTakeawayFee,
+  activeOpenBillLabel = '',
   onChangeOrderType,
   onToggleTakeawayFee,
   onUpdateItemQty,
   onRemoveItem,
   onClose,
   onConfirmPayment,
+  onSaveOpenBill,
 }) {
   const [paymentMethod, setPaymentMethod] = useState(PAYMENT_METHODS.CASH);
   const [cashInput, setCashInput] = useState('');
   const [isSaving, setIsSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+  const [showOpenBillBox, setShowOpenBillBox] = useState(false);
+  const [billLabelInput, setBillLabelInput] = useState('');
 
   const itemsSubtotal = cartItems.reduce((sum, item) => sum + item.subtotal, 0);
   const takeawayFee =
@@ -52,8 +57,10 @@ export function PaymentSheet({
       setCashInput('');
       setErrorMsg('');
       setIsSaving(false);
+      setShowOpenBillBox(false);
+      setBillLabelInput(activeOpenBillLabel || '');
     }
-  }, [isOpen]);
+  }, [isOpen, activeOpenBillLabel]);
 
   if (!isOpen) return null;
 
@@ -422,19 +429,86 @@ export function PaymentSheet({
           )}
         </div>
 
-        {/* Tombol Simpan Transaksi */}
-        <div className="safe-bottom border-t border-stone-200 bg-white px-4 pt-3">
-          <button
-            type="button"
-            disabled={!canSubmit}
-            onClick={handleSubmit}
-            className="flex min-h-[54px] w-full items-center justify-center gap-2 rounded-2xl bg-[#9A3412] px-4 text-sm font-extrabold text-white shadow-md shadow-orange-950/15 transition hover:bg-orange-900 active:scale-[0.98] disabled:cursor-not-allowed disabled:bg-stone-300 disabled:text-stone-500 disabled:shadow-none"
-          >
-            <CheckCircle2 className="h-5 w-5" />
-            <span>
-              {isSaving ? 'Menyimpan...' : 'Selesai & Simpan Transaksi'}
-            </span>
-          </button>
+        {/* Tombol Simpan Transaksi & Opsi Bayar Nanti (Meja) */}
+        <div className="safe-bottom space-y-2 border-t border-stone-200 bg-white px-4 pt-3">
+          {showOpenBillBox && onSaveOpenBill ? (
+            <div className="space-y-2 rounded-2xl border border-amber-200 bg-amber-50 p-3">
+              <p className="text-xs font-extrabold text-amber-950">
+                Simpan Pesanan Belum Bayar (Nama / No. Meja)
+              </p>
+              <div className="flex flex-wrap gap-1.5">
+                {['Meja 1', 'Meja 2', 'Meja 3', 'Meja 4'].map((presetLabel) => (
+                  <button
+                    key={presetLabel}
+                    type="button"
+                    onClick={() => setBillLabelInput(presetLabel)}
+                    className={`min-h-[38px] rounded-lg border px-2.5 text-xs font-bold ${
+                      billLabelInput === presetLabel
+                        ? 'border-[#9A3412] bg-[#9A3412] text-white'
+                        : 'border-amber-200 bg-white text-amber-950'
+                    }`}
+                  >
+                    {presetLabel}
+                  </button>
+                ))}
+              </div>
+              <input
+                type="text"
+                placeholder="Atau ketik nama pembeli (mis. Pak RT)"
+                value={billLabelInput}
+                onChange={(e) => setBillLabelInput(e.target.value)}
+                className="min-h-[46px] w-full rounded-xl border border-amber-300 bg-white px-3 text-sm font-bold text-stone-900 outline-none focus:border-[#9A3412]"
+              />
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowOpenBillBox(false)}
+                  className="min-h-[46px] rounded-xl border border-stone-300 bg-white text-xs font-extrabold text-stone-700"
+                >
+                  Batal
+                </button>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    try {
+                      setIsSaving(true);
+                      await onSaveOpenBill(billLabelInput || 'Meja 1');
+                    } catch (err) {
+                      setErrorMsg(err?.message || 'Gagal simpan meja.');
+                      setIsSaving(false);
+                    }
+                  }}
+                  className="min-h-[46px] rounded-xl bg-amber-600 text-xs font-extrabold text-white hover:bg-amber-700"
+                >
+                  Simpan Meja
+                </button>
+              </div>
+            </div>
+          ) : (
+            <>
+              <button
+                type="button"
+                disabled={!canSubmit}
+                onClick={handleSubmit}
+                className="flex min-h-[54px] w-full items-center justify-center gap-2 rounded-2xl bg-[#9A3412] px-4 text-sm font-extrabold text-white shadow-md shadow-orange-950/15 transition hover:bg-orange-900 active:scale-[0.98] disabled:cursor-not-allowed disabled:bg-stone-300 disabled:text-stone-500 disabled:shadow-none"
+              >
+                <CheckCircle2 className="h-5 w-5" />
+                <span>
+                  {isSaving ? 'Menyimpan...' : 'Selesai & Simpan Transaksi'}
+                </span>
+              </button>
+              {onSaveOpenBill && cartItems.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setShowOpenBillBox(true)}
+                  className="flex min-h-[46px] w-full items-center justify-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 text-xs font-extrabold text-amber-950 transition hover:bg-amber-100 active:scale-[0.98]"
+                >
+                  <BookmarkPlus className="h-4 w-4" />
+                  <span>Simpan Dulu (Bayar Nanti / Meja)</span>
+                </button>
+              )}
+            </>
+          )}
         </div>
       </div>
     </div>

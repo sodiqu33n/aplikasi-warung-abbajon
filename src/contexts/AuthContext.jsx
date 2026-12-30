@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useState } from 'react';
+import { createContext, useContext, useEffect, useRef, useState } from 'react';
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
 
 const AUTH_CACHE_KEY = 'abbajon_active_user_v1';
@@ -31,6 +31,28 @@ function writeCachedUser(userObj) {
     }
   } catch {
     // Abaikan jika localStorage terbatas
+  }
+}
+
+/**
+ * Membersihkan token sesi Supabase di localStorage agar logout tetap instan
+ * meski jaringan sedang lambat atau Web Lock sedang dipakai proses sync.
+ */
+function clearSupabaseLocalTokens() {
+  if (typeof window === 'undefined') return;
+  try {
+    const keysToRemove = [];
+    for (let i = 0; i < window.localStorage.length; i += 1) {
+      const key = window.localStorage.key(i);
+      if (key && (key.startsWith('sb-') || key.includes('supabase.auth'))) {
+        keysToRemove.push(key);
+      }
+    }
+    for (const key of keysToRemove) {
+      window.localStorage.removeItem(key);
+    }
+  } catch {
+    // Abaikan jika localStorage tidak tersedia
   }
 }
 
@@ -88,6 +110,7 @@ const AuthContext = createContext(null);
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(() => readCachedUser());
   const [loading, setLoading] = useState(() => isSupabaseConfigured);
+  const isLoggingOutRef = useRef(false);
 
   useEffect(() => {
     if (!isSupabaseConfigured || !supabase) {
@@ -100,12 +123,12 @@ export function AuthProvider({ children }) {
     supabase.auth
       .getSession()
       .then(async ({ data: { session } }) => {
-        if (!mounted) return;
+        if (!mounted || isLoggingOutRef.current) return;
         if (session?.user) {
           const profile = await fetchProfileFromSupabase(session.user);
-          if (mounted && profile) {
+          if (mounted && !isLoggingOutRef.current && profile) {
             if (profile.isActive === false) {
-              await supabase.auth.signOut();
+              supabase.auth.signOut({ scope: 'local' }).catch(() => {});
               setUser(null);
               writeCachedUser(null);
             } else {
@@ -128,11 +151,17 @@ export function AuthProvider({ children }) {
         writeCachedUser(null);
         return;
       }
+      if (isLoggingOutRef.current) return;
       if (session?.user) {
         const profile = await fetchProfileFromSupabase(session.user);
-        if (mounted && profile) {
-          setUser(profile);
-          writeCachedUser(profile);
+        if (mounted && !isLoggingOutRef.current && profile) {
+          if (profile.isActive === false) {
+            setUser(null);
+            writeCachedUser(null);
+          } else {
+            setUser(profile);
+            writeCachedUser(profile);
+          }
         }
       }
     });
@@ -154,6 +183,8 @@ export function AuthProvider({ children }) {
       throw new Error('Kata sandi minimal 4 karakter.');
     }
 
+    isLoggingOutRef.current = false;
+
     // Mode Supabase asli apabila .env telah diisi
     if (isSupabaseConfigured && supabase) {
       const { data, error } = await supabase.auth.signInWithPassword({
@@ -171,7 +202,7 @@ export function AuthProvider({ children }) {
 
       const profile = await fetchProfileFromSupabase(data.user);
       if (profile && profile.isActive === false) {
-        await supabase.auth.signOut();
+        supabase.auth.signOut({ scope: 'local' }).catch(() => {});
         throw new Error(
           'Akun ini sedang dinonaktifkan oleh Pemilik. Hubungi Pemilik warung.'
         );
@@ -208,6 +239,7 @@ export function AuthProvider({ children }) {
   };
 
   const loginAsDemoRole = (role) => {
+    isLoggingOutRef.current = false;
     const validRole =
       role === USER_ROLES.PEMILIK ? USER_ROLES.PEMILIK : USER_ROLES.KASIR;
     const demoProfile = {
@@ -226,16 +258,22 @@ export function AuthProvider({ children }) {
     return demoProfile;
   };
 
-  const logout = async () => {
-    if (isSupabaseConfigured && supabase) {
-      try {
-        await supabase.auth.signOut();
-      } catch {
-        // Tetap keluar di sisi lokal meski sedang offline
-      }
-    }
-    setUser(null);
+  const logout = () => {
+    // 1. Kunci flag agar callback async yang sedang jalan tidak memulihkan user lagi
+    isLoggingOutRef.current = true;
+
+    // 2. Kosongkan state & cache lokal secara instan (0ms, tidak pernah macet)
     writeCachedUser(null);
+    clearSupabaseLocalTokens();
+    setUser(null);
+
+    // 3. Jalankan signOut Supabase secara non-blocking di latar belakang
+    if (isSupabaseConfigured && supabase) {
+      Promise.race([
+        supabase.auth.signOut({ scope: 'local' }),
+        new Promise((resolve) => setTimeout(resolve, 1500)),
+      ]).catch(() => {});
+    }
   };
 
   return (

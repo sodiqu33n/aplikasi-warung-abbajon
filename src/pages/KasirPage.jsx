@@ -2,12 +2,14 @@ import { useMemo, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import {
   Ban,
+  Bookmark,
   CheckCircle2,
   Clock,
   Coffee,
   Package,
   ReceiptText,
   Soup,
+  Trash2,
   Utensils,
   X,
 } from 'lucide-react';
@@ -23,6 +25,11 @@ import {
   PAYMENT_METHODS,
   TRANSACTION_STATUS,
 } from '../db/db';
+import {
+  deleteOpenBill,
+  getAllOpenBills,
+  saveOpenBill,
+} from '../db/financeOps';
 import {
   getTodayTransactionsWithItems,
   saveTransaction,
@@ -88,6 +95,7 @@ export function KasirPage() {
   const [isPaymentOpen, setIsPaymentOpen] = useState(false);
   const [successNotice, setSuccessNotice] = useState(null);
   const [txToVoid, setTxToVoid] = useState(null);
+  const [activeOpenBill, setActiveOpenBill] = useState(null);
 
   const menus = useLiveQuery(
     () => db.menus.orderBy('sort_order').toArray(),
@@ -106,6 +114,8 @@ export function KasirPage() {
     [],
     []
   );
+
+  const openBills = useLiveQuery(() => getAllOpenBills(), [], []);
 
   const activeMenus = useMemo(
     () => menus.filter((item) => item.is_active !== false),
@@ -224,6 +234,11 @@ export function KasirPage() {
       cashierId: user?.id || 'kasir_lokal',
     });
 
+    if (activeOpenBill?.id) {
+      await deleteOpenBill(activeOpenBill.id);
+      setActiveOpenBill(null);
+    }
+
     setCartItems([]);
     setIsPaymentOpen(false);
     setOrderType(ORDER_TYPES.DINE_IN);
@@ -238,6 +253,30 @@ export function KasirPage() {
 
     // Kirim latar belakang ke cloud bila online & terhubung Supabase
     triggerSync();
+  };
+
+  const handleSaveAsOpenBill = async (label) => {
+    await saveOpenBill({
+      id: activeOpenBill?.id || null,
+      label,
+      orderType,
+      includeTakeawayFee,
+      items: cartItems,
+      totalAmount: totalCartAmount,
+    });
+    setCartItems([]);
+    setActiveOpenBill(null);
+    setIsPaymentOpen(false);
+    setOrderType(ORDER_TYPES.DINE_IN);
+    setIncludeTakeawayFee(false);
+  };
+
+  const handleLoadOpenBill = (bill) => {
+    setActiveOpenBill(bill);
+    setCartItems(bill.items || []);
+    setOrderType(bill.order_type || ORDER_TYPES.DINE_IN);
+    setIncludeTakeawayFee(Boolean(bill.include_takeaway_fee));
+    setIsPaymentOpen(true);
   };
 
   const handleConfirmVoid = async ({ transactionId, reason }) => {
@@ -372,6 +411,53 @@ export function KasirPage() {
           })}
         </div>
       </section>
+
+      {/* Pesanan Belum Bayar / Meja (Open Bills) */}
+      {openBills.length > 0 && (
+        <section
+          aria-label="Pesanan belum bayar"
+          className="rounded-2xl border border-amber-300 bg-amber-50/90 p-3.5 shadow-xs"
+        >
+          <div className="mb-2 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 text-amber-950">
+              <Bookmark className="h-4 w-4 text-amber-700" />
+              <h3 className="text-xs font-extrabold">
+                Belum Bayar ({openBills.length} Meja / Pembeli)
+              </h3>
+            </div>
+            <span className="text-[11px] text-amber-800">Ketuk untuk bayar</span>
+          </div>
+          <div className="flex gap-2 overflow-x-auto pb-1">
+            {openBills.map((bill) => (
+              <div
+                key={bill.id}
+                className="flex shrink-0 items-center gap-1.5 rounded-xl border border-amber-300 bg-white px-3 py-2 shadow-xs"
+              >
+                <button
+                  type="button"
+                  onClick={() => handleLoadOpenBill(bill)}
+                  className="text-left"
+                >
+                  <p className="text-xs font-extrabold text-stone-900">
+                    {bill.label}
+                  </p>
+                  <p className="text-[11px] font-bold text-[#9A3412]">
+                    {formatRupiah(bill.total_amount)}
+                  </p>
+                </button>
+                <button
+                  type="button"
+                  aria-label={`Hapus catatan meja ${bill.label}`}
+                  onClick={() => deleteOpenBill(bill.id)}
+                  className="flex h-7 w-7 items-center justify-center rounded-lg text-stone-400 hover:bg-rose-50 hover:text-rose-600"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
 
       {/* Grid Menu Besar */}
       <section aria-label="Daftar menu utama">
@@ -587,12 +673,14 @@ export function KasirPage() {
         cartItems={cartItems}
         orderType={orderType}
         includeTakeawayFee={includeTakeawayFee}
+        activeOpenBillLabel={activeOpenBill?.label || ''}
         onChangeOrderType={setOrderType}
         onToggleTakeawayFee={() => setIncludeTakeawayFee((prev) => !prev)}
         onUpdateItemQty={handleUpdateItemQty}
         onRemoveItem={handleRemoveItem}
         onClose={() => setIsPaymentOpen(false)}
         onConfirmPayment={handleConfirmPayment}
+        onSaveOpenBill={handleSaveAsOpenBill}
       />
 
       {/* Bottom Sheet Pembatalan Transaksi (Kasir hanya bisa batal dengan alasan) */}

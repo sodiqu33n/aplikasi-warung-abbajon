@@ -74,6 +74,7 @@ export function BelanjaPage() {
     KASBON_BORROWER_TYPES.PELANGGAN
   );
   const [kasbonEmployeeId, setKasbonEmployeeId] = useState('');
+  const [qtyUnit, setQtyUnit] = useState('');
   const [notes, setNotes] = useState('');
   const [isSaving, setIsSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
@@ -152,6 +153,9 @@ export function BelanjaPage() {
 
     try {
       setIsSaving(true);
+      const combinedNote = [qtyUnit.trim(), notes.trim()]
+        .filter(Boolean)
+        .join(' — ');
       const saved = await saveExpense({
         itemName:
           itemName.trim() ||
@@ -167,7 +171,7 @@ export function BelanjaPage() {
           kasbonBorrowerType === KASBON_BORROWER_TYPES.KARYAWAN
             ? kasbonEmployeeId || null
             : null,
-        notes,
+        notes: combinedNote,
       });
 
       const sourceLabel =
@@ -182,6 +186,7 @@ export function BelanjaPage() {
       setAmountInput('');
       setKasbonName('');
       setKasbonEmployeeId('');
+      setQtyUnit('');
       setNotes('');
       triggerSync();
     } catch (error) {
@@ -509,22 +514,40 @@ export function BelanjaPage() {
           </div>
         </div>
 
-        {/* Catatan Tambahan Opsional */}
-        <div>
-          <label
-            htmlFor="expense-notes"
-            className="block text-xs font-bold text-stone-700"
-          >
-            Catatan (Opsional)
-          </label>
-          <input
-            id="expense-notes"
-            type="text"
-            placeholder="Mis. 2 kg di pasar pagi"
-            value={notes}
-            onChange={(e) => setNotes(e.target.value)}
-            className="mt-1.5 min-h-[48px] w-full rounded-xl border border-stone-300 bg-stone-50 px-3.5 text-sm text-stone-900 outline-none focus:border-[#9A3412] focus:bg-white focus:ring-2 focus:ring-orange-200"
-          />
+        {/* Jumlah/Satuan & Catatan Tambahan Opsional */}
+        <div className="grid grid-cols-5 gap-2">
+          <div className="col-span-2">
+            <label
+              htmlFor="expense-qty-unit"
+              className="block text-xs font-bold text-stone-700"
+            >
+              Jumlah / Satuan
+            </label>
+            <input
+              id="expense-qty-unit"
+              type="text"
+              placeholder="Mis. 3 kg"
+              value={qtyUnit}
+              onChange={(e) => setQtyUnit(e.target.value)}
+              className="mt-1.5 min-h-[48px] w-full rounded-xl border border-stone-300 bg-stone-50 px-3 text-sm text-stone-900 outline-none focus:border-[#9A3412] focus:bg-white focus:ring-2 focus:ring-orange-200"
+            />
+          </div>
+          <div className="col-span-3">
+            <label
+              htmlFor="expense-notes"
+              className="block text-xs font-bold text-stone-700"
+            >
+              Catatan (Opsional)
+            </label>
+            <input
+              id="expense-notes"
+              type="text"
+              placeholder="Mis. di pasar pagi"
+              value={notes}
+              onChange={(e) => setNotes(e.target.value)}
+              className="mt-1.5 min-h-[48px] w-full rounded-xl border border-stone-300 bg-stone-50 px-3 text-sm text-stone-900 outline-none focus:border-[#9A3412] focus:bg-white focus:ring-2 focus:ring-orange-200"
+            />
+          </div>
         </div>
 
         {errorMsg && (

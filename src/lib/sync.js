@@ -273,9 +273,12 @@ export async function syncNow({ role = 'kasir' } = {}) {
     pushedCount += await pushPendingTable('daily_closings', 'id');
     pushedCount += await pushPendingTable('attendances', 'id');
     pushedCount += await pushPendingTable('kasbons', 'id');
+    pushedCount += await pushPendingTable('other_incomes', 'id');
 
     if (role === 'pemilik') {
       pushedCount += await pushPendingTable('payrolls', 'id');
+      pushedCount += await pushPendingTable('wallet_transfers', 'id');
+      pushedCount += await pushPendingTable('recurring_bills', 'id');
     }
 
     // 3. Tarik daftar menu, topping, dan template belanja terbaru dari cloud ke Dexie.js

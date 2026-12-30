@@ -89,6 +89,8 @@ export function TutupPage() {
     priveExpenses: 0,
     kasbonExpenses: 0,
     laciKasbonRepayments: 0,
+    laciOtherIncomes: 0,
+    laciTransferDelta: 0,
     netCash: 0,
   });
 
@@ -124,10 +126,17 @@ export function TutupPage() {
     ? Number(String(actualInput).replace(/\D/g, '')) || 0
     : null;
 
-  // Rumus PRD: Modal Awal + Penjualan Tunai + Pelunasan Kasbon ke Laci - Pengeluaran dari Uang Laci
+  // Rumus Laci: Modal Awal + Penjualan Tunai + Pelunasan Kasbon + Pemasukan Lain Laci + Pindah Saldo Laci - Pengeluaran Laci
   const laciKasbonIn = Number(summary.laciKasbonRepayments) || 0;
+  const laciOtherIn = Number(summary.laciOtherIncomes) || 0;
+  const laciTransferNet = Number(summary.laciTransferDelta) || 0;
   const expectedCash =
-    openingCash + summary.cashSales + laciKasbonIn - summary.laciExpenses;
+    openingCash +
+    summary.cashSales +
+    laciKasbonIn +
+    laciOtherIn +
+    laciTransferNet -
+    summary.laciExpenses;
   const discrepancy = hasActualInput ? actualCash - expectedCash : null;
   const statusMeta = hasActualInput ? getDrawerStatusMeta(discrepancy) : null;
 
@@ -359,6 +368,27 @@ export function TutupPage() {
               <span>Pelunasan Kasbon ke Laci</span>
               <span className="font-bold text-emerald-700">
                 +{formatRupiah(laciKasbonIn)}
+              </span>
+            </div>
+          )}
+          {laciOtherIn > 0 && (
+            <div className="flex items-center justify-between text-stone-600">
+              <span>Pemasukan Lain ke Laci</span>
+              <span className="font-bold text-emerald-700">
+                +{formatRupiah(laciOtherIn)}
+              </span>
+            </div>
+          )}
+          {laciTransferNet !== 0 && (
+            <div className="flex items-center justify-between text-stone-600">
+              <span>Pindah Saldo Laci / Bank</span>
+              <span
+                className={`font-bold ${
+                  laciTransferNet >= 0 ? 'text-emerald-700' : 'text-rose-700'
+                }`}
+              >
+                {laciTransferNet >= 0 ? '+' : '-'}
+                {formatRupiah(Math.abs(laciTransferNet))}
               </span>
             </div>
           )}

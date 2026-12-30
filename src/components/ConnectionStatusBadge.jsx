@@ -109,7 +109,7 @@ export function ConnectionStatusBadge() {
         aria-expanded={open}
         aria-label={config.fullTitle}
         title={config.fullTitle}
-        className={`flex min-h-[38px] items-center gap-1.5 rounded-xl border px-2.5 py-1 text-left backdrop-blur-xs transition active:scale-95 ${config.badgeClass}`}
+        className={`flex min-h-[38px] items-center gap-1.5 rounded-xl border px-2 py-1 text-left backdrop-blur-xs transition active:scale-95 ${config.badgeClass}`}
       >
         <span className={`h-2 w-2 shrink-0 rounded-full ${config.dotClass}`} />
         <span className="flex flex-col leading-tight">

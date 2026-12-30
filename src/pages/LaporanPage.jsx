@@ -19,6 +19,7 @@ import {
   X,
 } from 'lucide-react';
 import { EmployeePayrollPanel } from '../components/EmployeePayrollPanel';
+import { FinanceAnalyticsPanel } from '../components/FinanceAnalyticsPanel';
 import { MenuManagerPanel } from '../components/MenuManagerPanel';
 import { VoidTransactionSheet } from '../components/VoidTransactionSheet';
 import {
@@ -148,25 +149,40 @@ export function LaporanPage() {
 
   return (
     <div className="space-y-4">
-      {/* Sub-Navigasi Khusus Pemilik: Dashboard, Karyawan & Gaji, Menu & Harga */}
+      {/* Sub-Navigasi Khusus Pemilik: Hari Ini, Keuangan, Karyawan, Menu */}
       <div
         role="tablist"
         aria-label="Menu Pemilik"
-        className="grid grid-cols-3 gap-1.5 rounded-2xl border border-orange-200/80 bg-white p-1.5 shadow-xs"
+        className="grid grid-cols-4 gap-1 rounded-2xl border border-orange-200/80 bg-white p-1.5 shadow-xs"
       >
         <button
           type="button"
           role="tab"
           aria-selected={ownerSubTab === 'laporan'}
           onClick={() => setOwnerSubTab('laporan')}
-          className={`flex min-h-[48px] flex-col items-center justify-center gap-0.5 rounded-xl px-2 text-[11px] font-extrabold transition active:scale-95 ${
+          className={`flex min-h-[50px] flex-col items-center justify-center gap-0.5 rounded-xl px-1 text-[11px] font-extrabold transition active:scale-95 ${
             ownerSubTab === 'laporan'
               ? 'bg-[#9A3412] text-white shadow-xs'
               : 'text-stone-600 hover:bg-stone-100'
           }`}
         >
           <BarChart3 className="h-4 w-4 shrink-0" />
-          <span>Dashboard</span>
+          <span>Hari Ini</span>
+        </button>
+
+        <button
+          type="button"
+          role="tab"
+          aria-selected={ownerSubTab === 'keuangan'}
+          onClick={() => setOwnerSubTab('keuangan')}
+          className={`flex min-h-[50px] flex-col items-center justify-center gap-0.5 rounded-xl px-1 text-[11px] font-extrabold transition active:scale-95 ${
+            ownerSubTab === 'keuangan'
+              ? 'bg-[#9A3412] text-white shadow-xs'
+              : 'text-stone-600 hover:bg-stone-100'
+          }`}
+        >
+          <Wallet className="h-4 w-4 shrink-0" />
+          <span>Keuangan</span>
         </button>
 
         <button
@@ -174,7 +190,7 @@ export function LaporanPage() {
           role="tab"
           aria-selected={ownerSubTab === 'karyawan'}
           onClick={() => setOwnerSubTab('karyawan')}
-          className={`flex min-h-[48px] flex-col items-center justify-center gap-0.5 rounded-xl px-2 text-[11px] font-extrabold transition active:scale-95 ${
+          className={`flex min-h-[50px] flex-col items-center justify-center gap-0.5 rounded-xl px-1 text-[11px] font-extrabold transition active:scale-95 ${
             ownerSubTab === 'karyawan'
               ? 'bg-[#9A3412] text-white shadow-xs'
               : 'text-stone-600 hover:bg-stone-100'
@@ -189,14 +205,14 @@ export function LaporanPage() {
           role="tab"
           aria-selected={ownerSubTab === 'kelola'}
           onClick={() => setOwnerSubTab('kelola')}
-          className={`flex min-h-[48px] flex-col items-center justify-center gap-0.5 rounded-xl px-2 text-[11px] font-extrabold transition active:scale-95 ${
+          className={`flex min-h-[50px] flex-col items-center justify-center gap-0.5 rounded-xl px-1 text-[11px] font-extrabold transition active:scale-95 ${
             ownerSubTab === 'kelola'
               ? 'bg-[#9A3412] text-white shadow-xs'
               : 'text-stone-600 hover:bg-stone-100'
           }`}
         >
           <SlidersHorizontal className="h-4 w-4 shrink-0" />
-          <span>Menu/Harga</span>
+          <span>Menu</span>
         </button>
       </div>
 
@@ -204,6 +220,8 @@ export function LaporanPage() {
         <MenuManagerPanel />
       ) : ownerSubTab === 'karyawan' ? (
         <EmployeePayrollPanel />
+      ) : ownerSubTab === 'keuangan' ? (
+        <FinanceAnalyticsPanel />
       ) : (
         <>
           {/* Pemberitahuan pembatalan berhasil */}
