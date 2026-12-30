@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <rect width="512" height="512" rx="112" fill="#9A3412"/>
+  <rect x="24" y="24" width="464" height="464" rx="92" fill="#B45309" fill-opacity="0.22"/>
+  <!-- Uap hangat -->
+  <path d="M188 148C188 128 206 122 206 102" stroke="#FDE68A" stroke-width="14" stroke-linecap="round"/>
+  <path d="M256 134C256 112 274 104 274 84" stroke="#FDE68A" stroke-width="14" stroke-linecap="round"/>
+  <path d="M324 148C324 128 342 122 342 102" stroke="#FDE68A" stroke-width="14" stroke-linecap="round"/>
+  <!-- Sumpit -->
+  <line x1="256" y1="226" x2="418" y2="140" stroke="#FEF3C7" stroke-width="16" stroke-linecap="round"/>
+  <line x1="268" y1="246" x2="430" y2="178" stroke="#FDE68A" stroke-width="16" stroke-linecap="round"/>
+  <!-- Bakso & Mie -->
+  <circle cx="204" cy="240" r="34" fill="#D97706"/>
+  <circle cx="200" cy="232" r="28" fill="#F59E0B"/>
+  <circle cx="272" cy="236" r="38" fill="#B45309"/>
+  <circle cx="268" cy="228" r="31" fill="#D97706"/>
+  <circle cx="332" cy="248" r="26" fill="#F59E0B"/>
+  <path d="M138 258C164 238 194 238 220 256C246 274 274 240 302 256C330 272 352 246 374 258" stroke="#FEF3C7" stroke-width="16" stroke-linecap="round"/>
+  <!-- Mangkuk -->
+  <path d="M108 260H404C398 344 338 394 256 394C174 394 114 344 108 260Z" fill="#FFFBF5"/>
+  <path d="M126 286H386" stroke="#EA580C" stroke-width="12" stroke-linecap="round"/>
+  <rect x="192" y="388" width="128" height="28" rx="14" fill="#FED7AA"/>
+</svg>

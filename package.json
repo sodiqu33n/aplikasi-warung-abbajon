@@ -1,0 +1,27 @@
+{
+  "name": "warung-abbajon-pwa",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Aplikasi kasir dan catatan keuangan harian Warung Mie Ayam & Bakso Abbajon",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "dexie": "^4.4.7",
+    "dexie-react-hooks": "^4.4.0",
+    "lucide-react": "^1.96.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "uuid": "^14.0.3"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.3.5",
+    "@vitejs/plugin-react": "^6.4.0",
+    "tailwindcss": "^4.3.5",
+    "vite": "^8.4.6",
+    "vite-plugin-pwa": "^2.0.0"
+  }
+}
