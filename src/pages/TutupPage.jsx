@@ -97,7 +97,7 @@ export function TutupPage() {
   const [errorMsg, setErrorMsg] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
   const [copied, setCopied] = useState(false);
-  const hydratedFromDbRef = useRef(false);
+  const hydratedDateRef = useRef('');
 
   const summary = useLiveQuery(() => getTodaySummary(), [], {
     transactionCount: 0,
@@ -150,10 +150,10 @@ export function TutupPage() {
     setWeeklyOffDaysState(saved);
   };
 
-  // Jika hari ini sudah pernah simpan Tutup Warung di Dexie, muat angkanya sekali saat pertama buka
+  // Jika hari ini sudah pernah simpan Tutup Warung di Dexie, muat angkanya sekali per tanggal
   useEffect(() => {
-    if (!todayClosing || hydratedFromDbRef.current) return;
-    hydratedFromDbRef.current = true;
+    if (!todayClosing || hydratedDateRef.current === todayDateKey) return;
+    hydratedDateRef.current = todayDateKey;
     setOpeningInput(String(todayClosing.opening_cash ?? 0));
     setActualInput(String(todayClosing.actual_cash ?? 0));
     writeStoredOpeningCash(todayDateKey, String(todayClosing.opening_cash ?? 0));

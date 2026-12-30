@@ -170,6 +170,13 @@ export function AuthProvider({ children }) {
               writeCachedUser(profile);
             }
           }
+        } else {
+          // Jika sesi Supabase di perangkat sudah tidak ada/expired, bersihkan cache akun Supabase lama
+          const cached = readCachedUser();
+          if (cached?.mode === 'supabase') {
+            setUser(null);
+            writeCachedUser(null);
+          }
         }
       })
       .finally(() => {
@@ -315,9 +322,16 @@ export function AuthProvider({ children }) {
     const {
       data: { session },
     } = await supabase.auth.getSession();
-    if (!session?.user) return null;
+    if (!session?.user) {
+      logout();
+      return null;
+    }
     const profile = await fetchProfileFromSupabase(session.user);
     if (profile) {
+      if (profile.isActive === false) {
+        logout();
+        return null;
+      }
       setUser(profile);
       writeCachedUser(profile);
     }

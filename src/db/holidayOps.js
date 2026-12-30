@@ -347,8 +347,8 @@ export async function getMonthlyProfitCalendar({
 
     if (exp.category !== EXPENSE_CATEGORIES.PRIVE) {
       bucket.totalWarungExpense += amt;
+      bucket.hasActivity = true;
     }
-    bucket.hasActivity = true;
   }
 
   let totalProfit = 0;

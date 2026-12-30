@@ -469,18 +469,21 @@ export function PaymentSheet({
                 </button>
                 <button
                   type="button"
+                  disabled={isSaving}
                   onClick={async () => {
+                    if (isSaving) return;
                     try {
                       setIsSaving(true);
+                      setErrorMsg('');
                       await onSaveOpenBill(billLabelInput || 'Meja 1');
                     } catch (err) {
                       setErrorMsg(err?.message || 'Gagal simpan meja.');
                       setIsSaving(false);
                     }
                   }}
-                  className="min-h-[46px] rounded-xl bg-amber-600 text-xs font-extrabold text-white hover:bg-amber-700"
+                  className="min-h-[46px] rounded-xl bg-amber-600 text-xs font-extrabold text-white hover:bg-amber-700 disabled:opacity-50"
                 >
-                  Simpan Meja
+                  {isSaving ? 'Menyimpan...' : 'Simpan Meja'}
                 </button>
               </div>
             </div>

@@ -47,6 +47,8 @@ export function buildWhatsAppClosingReport({
   const priveExpenses = Number(summary?.priveExpenses) || 0;
   const kasbonExpenses = Number(summary?.kasbonExpenses) || 0;
   const laciKasbonRepayments = Number(summary?.laciKasbonRepayments) || 0;
+  const laciOtherIncomes = Number(summary?.laciOtherIncomes) || 0;
+  const laciTransferDelta = Number(summary?.laciTransferDelta) || 0;
   const netCash = Number(summary?.netCash) || 0;
   const txCount = Number(summary?.transactionCount) || 0;
   const voidedCount = Number(summary?.voidedCount) || 0;
@@ -85,6 +87,14 @@ export function buildWhatsAppClosingReport({
     `• Modal Awal Laci: ${formatRupiah(openingCash)}`,
     ...(laciKasbonRepayments > 0
       ? [`• Pelunasan Kasbon ke Laci: +${formatRupiah(laciKasbonRepayments)}`]
+      : []),
+    ...(laciOtherIncomes > 0
+      ? [`• Pemasukan Lain ke Laci: +${formatRupiah(laciOtherIncomes)}`]
+      : []),
+    ...(laciTransferDelta !== 0
+      ? [
+          `• Pindah Saldo Laci/Bank: ${laciTransferDelta >= 0 ? '+' : '-'}${formatRupiah(Math.abs(laciTransferDelta))}`,
+        ]
       : []),
     `• Seharusnya di Laci: ${formatRupiah(expectedCash)}`,
     `• Uang Fisik di Laci: ${hasActual ? formatRupiah(actualCash) : '-'}`,

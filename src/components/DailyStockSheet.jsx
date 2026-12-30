@@ -1,19 +1,24 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Boxes, Check, Infinity as InfinityIcon, X } from 'lucide-react';
+import { useAuth } from '../contexts/AuthContext';
 import { setMenuDailyStock } from '../db/operations';
 
 export function DailyStockSheet({ isOpen, menus, onClose, onSaved }) {
+  const { isOwner } = useAuth();
   const [drafts, setDrafts] = useState({});
   const [saving, setSaving] = useState(false);
+  const wasOpenRef = useRef(false);
 
   useEffect(() => {
-    if (!isOpen) return;
-    const init = {};
-    for (const m of menus) {
-      init[m.id] =
-        typeof m.daily_stock === 'number' ? String(m.daily_stock) : '';
+    if (isOpen && !wasOpenRef.current) {
+      const init = {};
+      for (const m of menus) {
+        init[m.id] =
+          typeof m.daily_stock === 'number' ? String(m.daily_stock) : '';
+      }
+      setDrafts(init);
     }
-    setDrafts(init);
+    wasOpenRef.current = isOpen;
   }, [isOpen, menus]);
 
   if (!isOpen) return null;
@@ -26,9 +31,10 @@ export function DailyStockSheet({ isOpen, menus, onClose, onSaved }) {
         await setMenuDailyStock({
           menuId: m.id,
           dailyStock: val === '' ? null : Number(val),
+          markPending: isOwner,
         });
       }
-      onSaved?.();
+      if (isOwner) onSaved?.();
       onClose();
     } finally {
       setSaving(false);

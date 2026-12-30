@@ -70,6 +70,7 @@ export async function saveOpenBill({
   }
 
   const now = new Date().toISOString();
+  const existing = id ? await db.open_bills.get(id) : null;
   const record = {
     id: id || uuidv4(),
     label: cleanLabel,
@@ -77,7 +78,7 @@ export async function saveOpenBill({
     include_takeaway_fee: Boolean(includeTakeawayFee),
     items_json: JSON.stringify(items),
     total_amount: Math.round(Number(totalAmount) || 0),
-    created_at: now,
+    created_at: existing?.created_at || now,
     updated_at: now,
   };
 
@@ -235,6 +236,10 @@ export async function payRecurringBillNow({
     category: EXPENSE_CATEGORIES.OPERASIONAL,
     amount: payAmount,
     source,
+    qty_note: '',
+    receipt_photo: '',
+    status: TRANSACTION_STATUS.COMPLETED,
+    void_reason: null,
     notes: `Tagihan rutin bulan ${monthKey}`,
     sync_status: SYNC_STATUS.PENDING,
   });
@@ -295,7 +300,7 @@ export async function getWalletBalances(ojolCommissionPct = getOjolCommissionPer
 
   for (const k of kasbons) {
     if (k.status !== KASBON_STATUS.LUNAS) continue;
-    const paid = Number(k.paid_amount || k.amount) || 0;
+    const paid = Number(k.paid_amount ?? k.amount) || 0;
     if (k.repayment_source === EXPENSE_SOURCES.LACI) laci += paid;
     else if (k.repayment_source === EXPENSE_SOURCES.TRANSFER) bank += paid;
   }
@@ -334,6 +339,11 @@ export async function getPeriodAnalytics({
   endDateKey,
   ojolCommissionPct = getOjolCommissionPercent(),
 }) {
+  const [safeStartKey, safeEndKey] =
+    startDateKey && endDateKey && startDateKey > endDateKey
+      ? [endDateKey, startDateKey]
+      : [startDateKey, endDateKey];
+
   const [allTx, allItems, allExpenses, allOtherIncomes] = await Promise.all([
     db.transactions.toArray(),
     db.transaction_items.toArray(),
@@ -343,7 +353,7 @@ export async function getPeriodAnalytics({
 
   const txInRange = allTx.filter((tx) => {
     const dk = getRecordLocalDateKey(tx.created_at);
-    return dk >= startDateKey && dk <= endDateKey;
+    return dk >= safeStartKey && dk <= safeEndKey;
   });
 
   const completedTx = txInRange.filter(
@@ -354,12 +364,12 @@ export async function getPeriodAnalytics({
   const expInRange = allExpenses.filter((exp) => {
     if (exp.status === TRANSACTION_STATUS.VOIDED) return false;
     const dk = getRecordLocalDateKey(exp.created_at);
-    return dk >= startDateKey && dk <= endDateKey;
+    return dk >= safeStartKey && dk <= safeEndKey;
   });
 
   const otherInRange = allOtherIncomes.filter((inc) => {
     const dk = getRecordLocalDateKey(inc.created_at);
-    return dk >= startDateKey && dk <= endDateKey;
+    return dk >= safeStartKey && dk <= safeEndKey;
   });
 
   let cashSales = 0;
@@ -376,12 +386,18 @@ export async function getPeriodAnalytics({
 
   for (const tx of completedTx) {
     const amt = Number(tx.total_amount) || 0;
-    if (tx.payment_method === PAYMENT_METHODS.CASH) cashSales += amt;
-    else if (tx.payment_method === PAYMENT_METHODS.QRIS) qrisSales += amt;
-    else if (tx.payment_method === PAYMENT_METHODS.OJOL) ojolGross += amt;
+    let netAmt = amt;
+    if (tx.payment_method === PAYMENT_METHODS.CASH) {
+      cashSales += amt;
+    } else if (tx.payment_method === PAYMENT_METHODS.QRIS) {
+      qrisSales += amt;
+    } else if (tx.payment_method === PAYMENT_METHODS.OJOL) {
+      ojolGross += amt;
+      netAmt = Math.round(amt * (1 - ojolCommissionPct / 100));
+    }
 
     const dk = getRecordLocalDateKey(tx.created_at);
-    if (dk) ensureDay(dk).sales += amt;
+    if (dk) ensureDay(dk).sales += netAmt;
   }
 
   const ojolCommission = Math.round((ojolGross * ojolCommissionPct) / 100);
@@ -452,8 +468,8 @@ export async function getPeriodAnalytics({
     }));
 
   return {
-    startDateKey,
-    endDateKey,
+    startDateKey: safeStartKey,
+    endDateKey: safeEndKey,
     ojolCommissionPct,
     transactionCount: completedTx.length,
     voidedCount: txInRange.length - completedTx.length,
@@ -491,7 +507,12 @@ export async function getPeriodAnalytics({
 // 7. EXPORT REKAP KE EXCEL (.CSV DENGAN UTF-8 BOM)
 // ============================================================================
 function escapeCsvCell(value) {
-  const str = String(value ?? '');
+  if (typeof value === 'number') return String(value);
+  let str = String(value ?? '');
+  // Cegah Excel formula injection untuk sel teks yang diawali =, +, -, @, tab, atau CR
+  if (/^[=+\-@\t\r]/.test(str)) {
+    str = `'${str}`;
+  }
   if (/[",\n\r]/.test(str)) {
     return `"${str.replace(/"/g, '""')}"`;
   }

@@ -111,7 +111,11 @@ export function PricingCalculatorPanel({ ojolPct = 20 }) {
   }, [activeMenus]);
 
   useEffect(() => {
-    if (!selectedMenuId && activeMenus.length > 0) {
+    if (activeMenus.length === 0) {
+      if (selectedMenuId) setSelectedMenuId('');
+      return;
+    }
+    if (!activeMenus.some((m) => m.id === selectedMenuId)) {
       setSelectedMenuId(activeMenus[0].id);
     }
   }, [activeMenus, selectedMenuId]);
@@ -139,18 +143,26 @@ export function PricingCalculatorPanel({ ojolPct = 20 }) {
   }, [selectedMenuId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const handleLoadTodayData = () => {
+    let loadedParts = [];
     if (todaySummary.bahanExpenses > 0) {
       setBahanCostInput(String(todaySummary.bahanExpenses));
+      loadedParts.push('belanja bahan');
     }
     if (todaySummary.operasionalExpenses > 0) {
       setDailyOpsInput(String(todaySummary.operasionalExpenses));
+      loadedParts.push('operasional');
     }
     const totalPorsiHariIni = totalConfiguredStock + todayPortionsSold;
     if (totalPorsiHariIni > 0) {
       setStockPortionsInput(String(totalPorsiHariIni));
+      loadedParts.push('stok porsi');
     }
     setAvgSellPriceInput(String(averageFoodPrice));
-    setFeedback('Angka diperbarui dari data belanja, stok & menu hari ini.');
+    setFeedback(
+      loadedParts.length > 0
+        ? `Diambil dari data hari ini (${loadedParts.join(', ')} & harga rata-rata menu).`
+        : 'Belum ada belanja/stok hari ini; harga jual rata-rata menu sudah diselaraskan.'
+    );
   };
 
   // Perhitungan Mode A (Harian / Stok)
@@ -212,7 +224,7 @@ export function PricingCalculatorPanel({ ojolPct = 20 }) {
   };
 
   const handleApplySuggestedPrice = async () => {
-    if (!selectedMenu) return;
+    if (!selectedMenu || suggestedMenuPrice <= 0) return;
     await upsertMenuItem({
       ...selectedMenu,
       price: suggestedMenuPrice,
@@ -430,9 +442,11 @@ export function PricingCalculatorPanel({ ojolPct = 20 }) {
 
               <div className="mt-2 h-3 w-full overflow-hidden rounded-full bg-stone-200">
                 <div
-                  style={{ width: `${breakEvenProgressPct}%` }}
+                  style={{
+                    width: `${totalModalHariIni > 0 ? breakEvenProgressPct : 0}%`,
+                  }}
                   className={`h-full rounded-full transition-all ${
-                    remainingToBreakEven === 0
+                    totalModalHariIni > 0 && remainingToBreakEven === 0
                       ? 'bg-emerald-500'
                       : 'bg-[#9A3412]'
                   }`}
@@ -440,7 +454,12 @@ export function PricingCalculatorPanel({ ojolPct = 20 }) {
               </div>
 
               <p className="mt-2 leading-relaxed text-stone-700">
-                {remainingToBreakEven === 0 ? (
+                {totalModalHariIni <= 0 ? (
+                  <span>
+                    Masukkan biaya belanja bahan atau biaya harian di atas untuk
+                    menghitung target balik modal.
+                  </span>
+                ) : remainingToBreakEven === 0 ? (
                   <strong className="text-emerald-700">
                     Alhamdulillah, sudah balik modal! Semua penjualan berikutnya
                     jadi untung bersih.
@@ -650,8 +669,9 @@ export function PricingCalculatorPanel({ ojolPct = 20 }) {
 
               <button
                 type="button"
+                disabled={suggestedMenuPrice <= 0}
                 onClick={handleApplySuggestedPrice}
-                className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-[#9A3412] px-4 text-xs font-extrabold text-white shadow-xs hover:bg-orange-900 active:scale-[0.98]"
+                className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-[#9A3412] px-4 text-xs font-extrabold text-white shadow-xs hover:bg-orange-900 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-45"
               >
                 <Sparkles className="h-4 w-4" />
                 <span>

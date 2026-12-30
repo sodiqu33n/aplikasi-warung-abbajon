@@ -214,14 +214,27 @@ export function BelanjaPage() {
       if (editingExpenseId && isOwner) {
         const updated = await updateExpenseItem({
           id: editingExpenseId,
-          itemName: itemName.trim(),
+          itemName:
+            itemName.trim() ||
+            (category === EXPENSE_CATEGORIES.KASBON && kasbonName.trim()
+              ? `Kasbon ${kasbonName.trim()}`
+              : ''),
           category,
           amount: numericAmount,
           source,
+          kasbonName,
+          kasbonBorrowerType,
+          kasbonEmployeeId:
+            kasbonBorrowerType === KASBON_BORROWER_TYPES.KARYAWAN
+              ? kasbonEmployeeId || null
+              : null,
           qtyNote: qtyUnit.trim(),
           receiptPhoto,
           notes: notes.trim(),
         });
+        for (const kid of updated.removedKasbonIds || []) {
+          await deleteCloudRecord('kasbons', kid);
+        }
         setSuccessMsg(
           `Catatan belanja "${updated.item_name}" (${formatRupiah(updated.amount)}) diperbarui.`
         );
@@ -393,9 +406,15 @@ export function BelanjaPage() {
                 setEditingExpenseId(null);
                 setItemName('');
                 setAmountInput('');
+                setCategory(EXPENSE_CATEGORIES.BAHAN);
+                setSource(EXPENSE_SOURCES.LACI);
+                setKasbonName('');
+                setKasbonBorrowerType(KASBON_BORROWER_TYPES.PELANGGAN);
+                setKasbonEmployeeId('');
                 setQtyUnit('');
                 setNotes('');
                 setReceiptPhoto('');
+                setErrorMsg('');
               }}
               className="font-bold text-[#9A3412]"
             >
@@ -922,14 +941,41 @@ export function BelanjaPage() {
                         <button
                           type="button"
                           onClick={() => {
+                            const linkedKasbon = allKasbons.find(
+                              (k) => k.expense_id === exp.id
+                            );
+                            let cleanNote = String(exp.notes || '');
+                            if (
+                              exp.category === EXPENSE_CATEGORIES.KASBON &&
+                              linkedKasbon
+                            ) {
+                              cleanNote = String(linkedKasbon.notes || '');
+                            } else if (
+                              exp.qty_note &&
+                              cleanNote.startsWith(exp.qty_note)
+                            ) {
+                              cleanNote = cleanNote
+                                .slice(exp.qty_note.length)
+                                .replace(/^\s*—\s*/, '')
+                                .trim();
+                            }
+
                             setEditingExpenseId(exp.id);
+                            setDeleteConfirmExpId(null);
                             setItemName(exp.item_name || '');
                             setAmountInput(String(exp.amount || ''));
                             setCategory(exp.category || EXPENSE_CATEGORIES.BAHAN);
                             setSource(exp.source || EXPENSE_SOURCES.LACI);
+                            setKasbonName(linkedKasbon?.borrower_name || '');
+                            setKasbonBorrowerType(
+                              linkedKasbon?.borrower_type ||
+                                KASBON_BORROWER_TYPES.PELANGGAN
+                            );
+                            setKasbonEmployeeId(linkedKasbon?.employee_id || '');
                             setQtyUnit(exp.qty_note || '');
-                            setNotes(exp.notes || '');
+                            setNotes(cleanNote);
                             setReceiptPhoto(exp.receipt_photo || '');
+                            setErrorMsg('');
                             window.scrollTo({ top: 0, behavior: 'smooth' });
                           }}
                           className="inline-flex min-h-[38px] items-center gap-1 rounded-lg border border-stone-200 bg-stone-50 px-2.5 text-[11px] font-bold text-stone-700 hover:bg-orange-50 hover:text-[#9A3412]"
@@ -954,8 +1000,15 @@ export function BelanjaPage() {
                           <button
                             type="button"
                             onClick={async () => {
-                              await deleteExpenseItem(exp.id);
+                              const { removedKasbonIds } =
+                                await deleteExpenseItem(exp.id);
                               await deleteCloudRecord('expenses', exp.id);
+                              for (const kid of removedKasbonIds || []) {
+                                await deleteCloudRecord('kasbons', kid);
+                              }
+                              if (editingExpenseId === exp.id) {
+                                setEditingExpenseId(null);
+                              }
                               setDeleteConfirmExpId(null);
                               setSuccessMsg(`Catatan "${exp.item_name}" dihapus.`);
                             }}

@@ -8,6 +8,7 @@ import {
   KASBON_STATUS,
   PAY_TYPES,
   SYNC_STATUS,
+  TRANSACTION_STATUS,
 } from './db';
 import { getLocalDateKey, isSameLocalDay } from './operations';
 
@@ -136,6 +137,10 @@ export async function createStandaloneKasbon({
     category: EXPENSE_CATEGORIES.KASBON,
     amount: cleanAmount,
     source,
+    qty_note: '',
+    receipt_photo: '',
+    status: TRANSACTION_STATUS.COMPLETED,
+    void_reason: null,
     notes: cleanNotes ? `Kasbon: ${cleanName} — ${cleanNotes}` : `Kasbon: ${cleanName}`,
     sync_status: SYNC_STATUS.PENDING,
   });
@@ -216,7 +221,7 @@ export async function getTodayKasbonRepaymentsToLaci(referenceDate = new Date())
         row.repayment_source === EXPENSE_SOURCES.LACI &&
         isSameLocalDay(row.paid_at, referenceDate)
     )
-    .reduce((sum, row) => sum + (Number(row.paid_amount || row.amount) || 0), 0);
+    .reduce((sum, row) => sum + (Number(row.paid_amount ?? row.amount) || 0), 0);
 }
 
 /**
@@ -334,6 +339,10 @@ export async function payEmployeeSalary({
       category: EXPENSE_CATEGORIES.OPERASIONAL,
       amount: cleanNet,
       source,
+      qty_note: '',
+      receipt_photo: '',
+      status: TRANSACTION_STATUS.COMPLETED,
+      void_reason: null,
       notes: notes.trim() ? `${expenseNote} — ${notes.trim()}` : expenseNote,
       sync_status: SYNC_STATUS.PENDING,
     });

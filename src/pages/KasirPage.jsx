@@ -221,30 +221,32 @@ export function KasirPage() {
   };
 
   const handleUpdateItemQty = (cartKey, delta) => {
-    setCartItems((prev) =>
-      prev
-        .map((item) => {
-          if (item.cartKey !== cartKey) return item;
-          const nextQty = item.qty + delta;
-          if (nextQty <= 0) return null;
-          return {
-            ...item,
-            qty: nextQty,
-            subtotal: item.unitPrice * nextQty,
-          };
-        })
-        .filter(Boolean)
-    );
+    const next = cartItems
+      .map((item) => {
+        if (item.cartKey !== cartKey) return item;
+        const nextQty = item.qty + delta;
+        if (nextQty <= 0) return null;
+        return {
+          ...item,
+          qty: nextQty,
+          subtotal: item.unitPrice * nextQty,
+        };
+      })
+      .filter(Boolean);
+    setCartItems(next);
+    if (next.length === 0) {
+      setIsPaymentOpen(false);
+      setActiveOpenBill(null);
+    }
   };
 
   const handleRemoveItem = (cartKey) => {
-    setCartItems((prev) => {
-      const next = prev.filter((item) => item.cartKey !== cartKey);
-      if (next.length === 0) {
-        setIsPaymentOpen(false);
-      }
-      return next;
-    });
+    const next = cartItems.filter((item) => item.cartKey !== cartKey);
+    setCartItems(next);
+    if (next.length === 0) {
+      setIsPaymentOpen(false);
+      setActiveOpenBill(null);
+    }
   };
 
   const handleConfirmPayment = async ({ paymentMethod, cashReceived }) => {
@@ -555,7 +557,12 @@ export function KasirPage() {
                 <button
                   type="button"
                   aria-label={`Hapus catatan meja ${bill.label}`}
-                  onClick={() => deleteOpenBill(bill.id)}
+                  onClick={() => {
+                    if (activeOpenBill?.id === bill.id) {
+                      setActiveOpenBill(null);
+                    }
+                    deleteOpenBill(bill.id);
+                  }}
                   className="flex h-7 w-7 items-center justify-center rounded-lg text-stone-400 hover:bg-rose-50 hover:text-rose-600"
                 >
                   <Trash2 className="h-3.5 w-3.5" />

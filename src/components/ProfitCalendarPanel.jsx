@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import {
   CalendarDays,
@@ -10,7 +10,6 @@ import {
   TrendingDown,
   TrendingUp,
 } from 'lucide-react';
-import { db } from '../db/db';
 import {
   getMonthlyProfitCalendar,
   parseDateKeyLocal,
@@ -48,39 +47,18 @@ export function ProfitCalendarPanel({ ojolPct }) {
   const [viewYear, setViewYear] = useState(now.getFullYear());
   const [viewMonth, setViewMonth] = useState(now.getMonth());
   const [selectedDateKey, setSelectedDateKey] = useState(todayKey);
-  const [calendarData, setCalendarData] = useState(null);
 
-  // Trigger re-query live setiap ada perubahan tabel utama di Dexie
-  const liveVersion = useLiveQuery(
-    async () => {
-      const [t, e, h, o] = await Promise.all([
-        db.transactions.count(),
-        db.expenses.count(),
-        db.warung_holidays.count(),
-        db.other_incomes.count(),
-      ]);
-      const hUpdated = (await db.warung_holidays.toArray())
-        .map((r) => `${r.date}:${r.is_closed}`)
-        .join('|');
-      return `${t}-${e}-${h}-${o}-${hUpdated}`;
-    },
-    [],
-    ''
+  // Live query langsung dari Dexie — otomatis reaktif pada setiap tambah/ubah/batal/hapus
+  const calendarData = useLiveQuery(
+    () =>
+      getMonthlyProfitCalendar({
+        year: viewYear,
+        monthIndex: viewMonth,
+        ojolCommissionPct: ojolPct,
+      }),
+    [viewYear, viewMonth, ojolPct],
+    null
   );
-
-  useEffect(() => {
-    let active = true;
-    getMonthlyProfitCalendar({
-      year: viewYear,
-      monthIndex: viewMonth,
-      ojolCommissionPct: ojolPct,
-    }).then((res) => {
-      if (active) setCalendarData(res);
-    });
-    return () => {
-      active = false;
-    };
-  }, [viewYear, viewMonth, ojolPct, liveVersion]);
 
   const shiftMonth = (delta) => {
     const next = new Date(viewYear, viewMonth + delta, 1);

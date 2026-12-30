@@ -205,19 +205,24 @@ export function MenuManagerPanel() {
 
   const handleDeleteItem = async (item) => {
     setErrorMsg('');
+    let cloudDeleted = true;
     if (section === 'menus') {
       await deleteMenuItem(item.id);
-      await deleteCloudRecord('menus', item.id);
+      cloudDeleted = await deleteCloudRecord('menus', item.id);
     } else if (section === 'toppings') {
       await deleteToppingItem(item.id);
-      await deleteCloudRecord('toppings', item.id);
+      cloudDeleted = await deleteCloudRecord('toppings', item.id);
     } else {
       await deleteExpenseTemplateItem(item.id);
-      await deleteCloudRecord('expense_templates', item.id);
+      cloudDeleted = await deleteCloudRecord('expense_templates', item.id);
     }
     if (editingId === item.id) resetForm();
     setDeleteConfirmId(null);
-    setFeedback(`"${item.name}" berhasil dihapus.`);
+    setFeedback(
+      cloudDeleted
+        ? `"${item.name}" berhasil dihapus.`
+        : `"${item.name}" dihapus di HP ini (akan otomatis terhapus di cloud saat online).`
+    );
   };
 
   const handleToggleActive = async (item) => {

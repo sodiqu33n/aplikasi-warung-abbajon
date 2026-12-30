@@ -122,7 +122,9 @@ export async function saveTransaction({
       await db.transactions.add(txRecord);
       await db.transaction_items.bulkAdd(itemRecords);
 
-      // Kurangi stok porsi harian otomatis bila menu menggunakan stok harian (daily_stock != null)
+      // Kurangi stok porsi harian otomatis bila menu menggunakan stok harian (daily_stock != null).
+      // Pertahankan sync_status lama agar HP Kasir tidak macet di status "Menunggu Sinkron"
+      // karena kebijakan keamanan melarang Kasir mengubah tabel master menus di cloud.
       for (const item of itemRecords) {
         if (!item.menu_id) continue;
         const menu = await db.menus.get(item.menu_id);
@@ -131,7 +133,7 @@ export async function saveTransaction({
           await db.menus.update(menu.id, {
             daily_stock: nextStock,
             updated_at: new Date().toISOString(),
-            sync_status: SYNC_STATUS.PENDING,
+            sync_status: menu.sync_status || SYNC_STATUS.SYNCED,
           });
         }
       }
@@ -365,7 +367,7 @@ export async function getTodaySummary(referenceDate = new Date()) {
         k.repayment_source === EXPENSE_SOURCES.LACI &&
         isSameLocalDay(k.paid_at, referenceDate)
     )
-    .reduce((sum, k) => sum + (Number(k.paid_amount || k.amount) || 0), 0);
+    .reduce((sum, k) => sum + (Number(k.paid_amount ?? k.amount) || 0), 0);
 
   let laciOtherIncomes = 0;
   let otherIncomeRevenueToday = 0;
@@ -453,7 +455,7 @@ export async function voidTransaction({ transactionId, reason }) {
           await db.menus.update(menu.id, {
             daily_stock: menu.daily_stock + (Number(item.qty) || 0),
             updated_at: new Date().toISOString(),
-            sync_status: SYNC_STATUS.PENDING,
+            sync_status: menu.sync_status || SYNC_STATUS.SYNCED,
           });
         }
       }
@@ -465,6 +467,7 @@ export async function voidTransaction({ transactionId, reason }) {
 
 /**
  * Membatalkan catatan belanja tanpa menghapus data (status menjadi 'voided' dengan alasan wajib).
+ * Jika pengeluaran adalah Kasbon, otomatis menutup catatan kasbon terkait agar tidak menjadi utang hantu.
  */
 export async function voidExpense({ expenseId, reason }) {
   const cleanReason = String(reason || '').trim();
@@ -477,11 +480,32 @@ export async function voidExpense({ expenseId, reason }) {
     throw new Error('Catatan belanja ini sudah pernah dibatalkan.');
   }
 
-  await db.expenses.update(expenseId, {
-    status: TRANSACTION_STATUS.VOIDED,
-    void_reason: cleanReason,
-    updated_at: new Date().toISOString(),
-    sync_status: SYNC_STATUS.PENDING,
+  const now = new Date().toISOString();
+
+  await db.transaction('rw', [db.expenses, db.kasbons], async () => {
+    await db.expenses.update(expenseId, {
+      status: TRANSACTION_STATUS.VOIDED,
+      void_reason: cleanReason,
+      updated_at: now,
+      sync_status: SYNC_STATUS.PENDING,
+    });
+
+    // Tutup kasbon berpasangan (paid_amount: 0, repayment_source: null) agar tidak terhitung utang
+    // maupun menambah kas laci/bank, dan tetap lolos izin RLS untuk peran Kasir.
+    const linkedKasbons = (await db.kasbons.toArray()).filter(
+      (k) => k.expense_id === expenseId
+    );
+    for (const k of linkedKasbons) {
+      await db.kasbons.update(k.id, {
+        status: KASBON_STATUS.LUNAS,
+        paid_amount: 0,
+        repayment_source: null,
+        paid_at: null,
+        notes: `[BATAL] ${cleanReason}${k.notes ? ` — ${k.notes}` : ''}`,
+        updated_at: now,
+        sync_status: SYNC_STATUS.PENDING,
+      });
+    }
   });
 
   return db.expenses.get(expenseId);
@@ -489,9 +513,17 @@ export async function voidExpense({ expenseId, reason }) {
 
 /**
  * Mengatur stok porsi harian sebuah menu (null/kosong = tanpa batas).
+ * Pada perangkat Kasir, markPending diset false agar tidak memacetkan indikator sync.
  */
-export async function setMenuDailyStock({ menuId, dailyStock }) {
+export async function setMenuDailyStock({
+  menuId,
+  dailyStock,
+  markPending = true,
+}) {
   if (!menuId) throw new Error('Menu tidak ditemukan.');
+  const existing = await db.menus.get(menuId);
+  if (!existing) throw new Error('Menu tidak ditemukan.');
+
   const value =
     dailyStock === '' || dailyStock === null || dailyStock === undefined
       ? null
@@ -500,7 +532,9 @@ export async function setMenuDailyStock({ menuId, dailyStock }) {
   await db.menus.update(menuId, {
     daily_stock: value,
     updated_at: new Date().toISOString(),
-    sync_status: SYNC_STATUS.PENDING,
+    sync_status: markPending
+      ? SYNC_STATUS.PENDING
+      : existing.sync_status || SYNC_STATUS.SYNCED,
   });
   return db.menus.get(menuId);
 }
@@ -743,7 +777,7 @@ export async function swapMasterSortOrder(tableName, itemA, itemB) {
 }
 
 /**
- * Mengubah catatan belanja (khusus Pemilik).
+ * Mengubah catatan belanja (khusus Pemilik) sekaligus menyelaraskan kasbon terkait jika ada.
  */
 export async function updateExpenseItem({
   id,
@@ -751,40 +785,132 @@ export async function updateExpenseItem({
   category,
   amount,
   source,
+  kasbonName = '',
+  kasbonBorrowerType = KASBON_BORROWER_TYPES.PELANGGAN,
+  kasbonEmployeeId = null,
   qtyNote = '',
   receiptPhoto = '',
   notes = '',
 }) {
   const cleanName = String(itemName || '').trim();
   const cleanAmount = Math.round(Number(amount) || 0);
+  const cleanKasbonName = String(kasbonName || '').trim();
   if (!id) throw new Error('Catatan belanja tidak ditemukan.');
   if (!cleanName) throw new Error('Nama barang wajib diisi.');
   if (cleanAmount <= 0) throw new Error('Nominal belanja harus lebih dari Rp 0.');
+  if (category === EXPENSE_CATEGORIES.KASBON && !cleanKasbonName) {
+    throw new Error('Nama orang yang kasbon wajib diisi.');
+  }
 
   const cleanQtyNote = String(qtyNote || '').trim();
   const cleanNotes = String(notes || '').trim();
 
-  await db.expenses.update(id, {
-    item_name: cleanName,
-    category,
-    amount: cleanAmount,
-    source,
-    qty_note: cleanQtyNote,
-    receipt_photo: receiptPhoto || '',
-    notes: cleanNotes,
-    updated_at: new Date().toISOString(),
-    sync_status: SYNC_STATUS.PENDING,
+  let combinedNotes = [cleanQtyNote, cleanNotes].filter(Boolean).join(' — ');
+  if (category === EXPENSE_CATEGORIES.KASBON) {
+    combinedNotes = combinedNotes
+      ? `Kasbon: ${cleanKasbonName} — ${combinedNotes}`
+      : `Kasbon: ${cleanKasbonName}`;
+  }
+
+  const now = new Date().toISOString();
+  const removedKasbonIds = [];
+
+  await db.transaction('rw', [db.expenses, db.kasbons], async () => {
+    await db.expenses.update(id, {
+      item_name: cleanName,
+      category,
+      amount: cleanAmount,
+      source,
+      qty_note: cleanQtyNote,
+      receipt_photo: receiptPhoto || '',
+      notes: combinedNotes,
+      updated_at: now,
+      sync_status: SYNC_STATUS.PENDING,
+    });
+
+    const linkedKasbons = (await db.kasbons.toArray()).filter(
+      (k) => k.expense_id === id
+    );
+
+    if (category === EXPENSE_CATEGORIES.KASBON) {
+      if (linkedKasbons.length > 0) {
+        const primary = linkedKasbons[0];
+        const nextPaid = Math.min(
+          Number(primary.paid_amount) || 0,
+          cleanAmount
+        );
+        await db.kasbons.update(primary.id, {
+          borrower_type: kasbonBorrowerType,
+          employee_id:
+            kasbonBorrowerType === KASBON_BORROWER_TYPES.KARYAWAN
+              ? kasbonEmployeeId || null
+              : null,
+          borrower_name: cleanKasbonName,
+          amount: cleanAmount,
+          paid_amount: nextPaid,
+          status:
+            nextPaid >= cleanAmount && primary.status === KASBON_STATUS.LUNAS
+              ? KASBON_STATUS.LUNAS
+              : KASBON_STATUS.BELUM_LUNAS,
+          source,
+          notes: cleanNotes,
+          updated_at: now,
+          sync_status: SYNC_STATUS.PENDING,
+        });
+      } else {
+        await db.kasbons.add(
+          createOperationalRecord({
+            borrower_type: kasbonBorrowerType,
+            employee_id:
+              kasbonBorrowerType === KASBON_BORROWER_TYPES.KARYAWAN
+                ? kasbonEmployeeId || null
+                : null,
+            borrower_name: cleanKasbonName,
+            amount: cleanAmount,
+            paid_amount: 0,
+            status: KASBON_STATUS.BELUM_LUNAS,
+            source,
+            repayment_source: null,
+            expense_id: id,
+            notes: cleanNotes,
+            paid_at: null,
+            sync_status: SYNC_STATUS.PENDING,
+          })
+        );
+      }
+    } else if (linkedKasbons.length > 0) {
+      // Kategori diubah dari kasbon ke kategori lain -> hapus catatan kasbon terkait
+      for (const k of linkedKasbons) {
+        await db.kasbons.delete(k.id);
+        removedKasbonIds.push(k.id);
+      }
+    }
   });
 
-  return db.expenses.get(id);
+  const updated = await db.expenses.get(id);
+  return { ...updated, removedKasbonIds };
 }
 
 /**
- * Menghapus catatan belanja secara permanen (khusus Pemilik).
+ * Menghapus catatan belanja secara permanen (khusus Pemilik) beserta kasbon terkaitnya.
+ * Mengembalikan daftar ID kasbon yang ikut terhapus agar juga dihapus di cloud.
  */
 export async function deleteExpenseItem(id) {
-  if (!id) return;
-  await db.expenses.delete(id);
+  if (!id) return { removedKasbonIds: [] };
+  const removedKasbonIds = [];
+
+  await db.transaction('rw', [db.expenses, db.kasbons], async () => {
+    await db.expenses.delete(id);
+    const linkedKasbons = (await db.kasbons.toArray()).filter(
+      (k) => k.expense_id === id
+    );
+    for (const k of linkedKasbons) {
+      await db.kasbons.delete(k.id);
+      removedKasbonIds.push(k.id);
+    }
+  });
+
+  return { removedKasbonIds };
 }
 
 /**

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import {
   ArrowLeftRight,
@@ -89,7 +89,6 @@ export function FinanceAnalyticsPanel() {
   const [startDate, setStartDate] = useState(() => offsetDateKey(6));
   const [endDate, setEndDate] = useState(() => getLocalDateKey());
   const [ojolPct, setOjolPct] = useState(() => getOjolCommissionPercent());
-  const [analytics, setAnalytics] = useState(null);
 
   // State Pindah Saldo Dompet
   const [fromWallet, setFromWallet] = useState(WALLET_TYPES.LACI);
@@ -119,21 +118,18 @@ export function FinanceAnalyticsPanel() {
   const recurringBills = useLiveQuery(() => getRecurringBills(), [], []);
   const priceTrends = useLiveQuery(() => getIngredientPriceTrends(), [], []);
 
-  const currentMonthKey = getLocalMonthKey();
+  const analytics = useLiveQuery(
+    () =>
+      getPeriodAnalytics({
+        startDateKey: startDate,
+        endDateKey: endDate,
+        ojolCommissionPct: ojolPct,
+      }),
+    [startDate, endDate, ojolPct],
+    null
+  );
 
-  useEffect(() => {
-    let active = true;
-    getPeriodAnalytics({
-      startDateKey: startDate,
-      endDateKey: endDate,
-      ojolCommissionPct: ojolPct,
-    }).then((data) => {
-      if (active) setAnalytics(data);
-    });
-    return () => {
-      active = false;
-    };
-  }, [startDate, endDate, ojolPct, wallets, recentIncomes, recurringBills]);
+  const currentMonthKey = getLocalMonthKey();
 
   const applyPreset = (nextPreset) => {
     setPreset(nextPreset);

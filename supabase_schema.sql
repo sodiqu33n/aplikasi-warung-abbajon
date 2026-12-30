@@ -420,3 +420,16 @@ DROP POLICY IF EXISTS "daily_closings_delete_owner_only" ON public.daily_closing
 CREATE POLICY "daily_closings_delete_owner_only" ON public.daily_closings
   FOR DELETE TO authenticated
   USING (public.current_user_role() = 'pemilik');
+
+-- ----------------------------------------------------------------------------
+-- 5. IZIN LEVEL TABEL (GRANT) UNTUK USER LOGIN (DISARING KETAT OLEH RLS)
+-- ----------------------------------------------------------------------------
+GRANT USAGE ON SCHEMA public TO authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO authenticated;
+GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO authenticated;
+GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA public TO authenticated;
+
+ALTER DEFAULT PRIVILEGES IN SCHEMA public
+  GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO authenticated;
+ALTER DEFAULT PRIVILEGES IN SCHEMA public
+  GRANT USAGE, SELECT ON SEQUENCES TO authenticated;

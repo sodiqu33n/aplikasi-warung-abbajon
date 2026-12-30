@@ -102,6 +102,7 @@ export function EmployeePayrollPanel() {
   const [empPayType, setEmpPayType] = useState(PAY_TYPES.HARIAN);
   const [empBaseSalary, setEmpBaseSalary] = useState('');
   const [empMealAllowance, setEmpMealAllowance] = useState('');
+  const [empIsActive, setEmpIsActive] = useState(true);
   const [savingEmp, setSavingEmp] = useState(false);
 
   // State Hitung & Bayar Gaji
@@ -112,7 +113,6 @@ export function EmployeePayrollPanel() {
   const [deductKasbon, setDeductKasbon] = useState(true);
   const [paySource, setPaySource] = useState(EXPENSE_SOURCES.LACI);
   const [payNotes, setPayNotes] = useState('');
-  const [payrollPreview, setPayrollPreview] = useState(null);
   const [payingSalary, setPayingSalary] = useState(false);
   const [lastPaidSlip, setLastPaidSlip] = useState(null);
 
@@ -135,9 +135,14 @@ export function EmployeePayrollPanel() {
   const kasbons = useLiveQuery(() => getAllKasbons(), [], []);
   const recentPayrolls = useLiveQuery(() => getRecentPayrolls(10), [], []);
 
-  // Otomatis pilih karyawan pertama di form gajian
+  // Otomatis pilih karyawan aktif pertama jika belum dipilih atau karyawan terpilih dinonaktifkan
   useEffect(() => {
-    if (!selectedEmpId && activeEmployees.length > 0) {
+    if (activeEmployees.length === 0) {
+      if (selectedEmpId) setSelectedEmpId('');
+      return;
+    }
+    const stillActive = activeEmployees.some((e) => e.id === selectedEmpId);
+    if (!stillActive) {
       setSelectedEmpId(activeEmployees[0].id);
     }
   }, [activeEmployees, selectedEmpId]);
@@ -148,35 +153,23 @@ export function EmployeePayrollPanel() {
   );
 
   const bonusNumber = Number(String(bonusInput).replace(/\D/g, '')) || 0;
+  const isPeriodReversed = Boolean(periodStart && periodEnd && periodStart > periodEnd);
 
-  // Hitung pratinjau gaji setiap parameter atau kasbon/absensi berubah
-  useEffect(() => {
-    let active = true;
-    if (!selectedEmployee) {
-      setPayrollPreview(null);
-      return undefined;
-    }
-    calculatePayrollPreview({
-      employee: selectedEmployee,
-      periodStart,
-      periodEnd,
-      bonus: bonusNumber,
-      deductKasbon,
-    }).then((preview) => {
-      if (active) setPayrollPreview(preview);
-    });
-    return () => {
-      active = false;
-    };
-  }, [
-    selectedEmployee,
-    periodStart,
-    periodEnd,
-    bonusNumber,
-    deductKasbon,
-    kasbons,
-    attendanceMap,
-  ]);
+  // Hitung pratinjau gaji secara live-reactive dari Dexie (otomatis update bila absensi/kasbon berubah di mana pun)
+  const payrollPreview = useLiveQuery(
+    () => {
+      if (!selectedEmployee || isPeriodReversed) return null;
+      return calculatePayrollPreview({
+        employee: selectedEmployee,
+        periodStart,
+        periodEnd,
+        bonus: bonusNumber,
+        deductKasbon,
+      });
+    },
+    [selectedEmployee, periodStart, periodEnd, bonusNumber, deductKasbon, isPeriodReversed],
+    null
+  );
 
   const resetEmpForm = () => {
     setEditingEmpId(null);
@@ -186,6 +179,7 @@ export function EmployeePayrollPanel() {
     setEmpPayType(PAY_TYPES.HARIAN);
     setEmpBaseSalary('');
     setEmpMealAllowance('');
+    setEmpIsActive(true);
     setErrorMsg('');
   };
 
@@ -203,7 +197,7 @@ export function EmployeePayrollPanel() {
         pay_type: empPayType,
         base_salary: Number(String(empBaseSalary).replace(/\D/g, '')) || 0,
         meal_allowance: Number(String(empMealAllowance).replace(/\D/g, '')) || 0,
-        is_active: true,
+        is_active: editingEmpId ? empIsActive : true,
       });
       setFeedback(
         editingEmpId
@@ -565,6 +559,11 @@ export function EmployeePayrollPanel() {
                     className="min-h-[44px] rounded-xl border border-stone-300 bg-stone-50 px-2.5 text-xs font-bold text-stone-800"
                   />
                 </div>
+                {isPeriodReversed && (
+                  <p className="mt-1.5 rounded-xl border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-[11px] font-bold text-rose-800">
+                    Tanggal mulai tidak boleh lebih besar dari tanggal akhir.
+                  </p>
+                )}
               </div>
 
               {/* Bonus / Lembur */}
@@ -699,7 +698,12 @@ export function EmployeePayrollPanel() {
 
               <button
                 type="button"
-                disabled={payingSalary || !payrollPreview}
+                disabled={
+                  payingSalary ||
+                  isPeriodReversed ||
+                  !payrollPreview ||
+                  payrollPreview.grossSalary + payrollPreview.bonus <= 0
+                }
                 onClick={handlePaySalary}
                 className="flex min-h-[54px] w-full items-center justify-center gap-2 rounded-2xl bg-[#9A3412] px-4 text-sm font-extrabold text-white shadow-md transition hover:bg-orange-900 active:scale-[0.98] disabled:opacity-50"
               >
@@ -798,6 +802,10 @@ export function EmployeePayrollPanel() {
             <div className="space-y-2.5">
               {kasbons.map((k) => {
                 const isPaid = k.status === KASBON_STATUS.LUNAS;
+                const isCancelled =
+                  isPaid &&
+                  (Number(k.paid_amount) || 0) === 0 &&
+                  !k.repayment_source;
                 const sisa = Math.max(
                   0,
                   (Number(k.amount) || 0) - (Number(k.paid_amount) || 0)
@@ -813,7 +821,13 @@ export function EmployeePayrollPanel() {
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div>
-                        <p className="text-sm font-extrabold text-stone-900">
+                        <p
+                          className={`text-sm font-extrabold ${
+                            isCancelled
+                              ? 'text-stone-400 line-through'
+                              : 'text-stone-900'
+                          }`}
+                        >
                           {k.borrower_name}
                         </p>
                         <div className="mt-1 flex flex-wrap gap-1.5">
@@ -824,12 +838,18 @@ export function EmployeePayrollPanel() {
                           </span>
                           <span
                             className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
-                              isPaid
-                                ? 'bg-emerald-100 text-emerald-800'
-                                : 'bg-rose-100 text-rose-800'
+                              isCancelled
+                                ? 'bg-stone-200 text-stone-700'
+                                : isPaid
+                                  ? 'bg-emerald-100 text-emerald-800'
+                                  : 'bg-rose-100 text-rose-800'
                             }`}
                           >
-                            {isPaid ? 'Lunas' : 'Belum Lunas'}
+                            {isCancelled
+                              ? 'Dibatalkan'
+                              : isPaid
+                                ? 'Lunas'
+                                : 'Belum Lunas'}
                           </span>
                           <span className="text-[10px] text-stone-500">
                             {formatJam(k.created_at)}
@@ -1102,6 +1122,7 @@ export function EmployeePayrollPanel() {
                         setEmpPayType(emp.pay_type || PAY_TYPES.HARIAN);
                         setEmpBaseSalary(String(emp.base_salary || ''));
                         setEmpMealAllowance(String(emp.meal_allowance || ''));
+                        setEmpIsActive(emp.is_active !== false);
                       }}
                       className="flex h-11 w-11 items-center justify-center rounded-xl border border-stone-200 bg-stone-50 text-stone-700 hover:text-[#9A3412]"
                     >
