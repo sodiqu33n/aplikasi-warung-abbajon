@@ -188,6 +188,51 @@ export async function setDateHolidayStatus({
 }
 
 /**
+ * Menjadwalkan libur warung untuk rentang beberapa hari sekaligus (mulai startDateKey selama durationDays hari).
+ */
+export async function setHolidayDateRange({
+  startDateKey = getLocalDateKey(),
+  durationDays = 1,
+  reason = 'Warung libur',
+  markEmployeesOff = true,
+}) {
+  const days = Math.min(30, Math.max(1, Math.round(Number(durationDays) || 1)));
+  const startDate = parseDateKeyLocal(startDateKey);
+  const savedList = [];
+
+  for (let i = 0; i < days; i += 1) {
+    const target = new Date(startDate);
+    target.setDate(startDate.getDate() + i);
+    const dk = getLocalDateKey(target);
+    const record = await setDateHolidayStatus({
+      dateKey: dk,
+      isClosed: true,
+      reason: String(reason || '').trim() || 'Warung libur',
+      markEmployeesOff,
+    });
+    savedList.push(record);
+  }
+
+  return savedList;
+}
+
+/**
+ * Mengambil seluruh daftar catatan libur/buka khusus yang tersimpan (urut terbaru di atas).
+ */
+export async function getAllHolidayRecords() {
+  const rows = await db.warung_holidays.toArray();
+  return rows.sort((a, b) => String(b.date).localeCompare(String(a.date)));
+}
+
+/**
+ * Menghapus catatan libur/buka khusus tertentu (kembali mengikuti jadwal rutin mingguan).
+ */
+export async function deleteHolidayRecord(id) {
+  if (!id) return;
+  await db.warung_holidays.delete(id);
+}
+
+/**
  * Menghitung data Kalender Bulanan & Grafik Untung-Rugi per hari untuk bulan (year, monthIndex 0..11).
  */
 export async function getMonthlyProfitCalendar({

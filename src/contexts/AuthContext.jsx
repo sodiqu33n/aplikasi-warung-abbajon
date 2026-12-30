@@ -59,11 +59,27 @@ function clearSupabaseLocalTokens() {
 async function fetchProfileFromSupabase(authUser) {
   if (!supabase || !authUser) return null;
   try {
-    const { data, error } = await supabase
+    // 1. Coba baca lengkap beserta is_active (Tahap 5+)
+    let { data, error } = await supabase
       .from('profiles')
       .select('full_name, role, is_active')
       .eq('id', authUser.id)
       .maybeSingle();
+
+    // 2. Fallback otomatis bila kolom is_active belum ada (migrasi Tahap 5 belum dijalankan)
+    if (error) {
+      const fallback = await supabase
+        .from('profiles')
+        .select('full_name, role')
+        .eq('id', authUser.id)
+        .maybeSingle();
+      if (!fallback.error) {
+        data = fallback.data ? { ...fallback.data, is_active: true } : null;
+        error = null;
+      } else {
+        error = fallback.error;
+      }
+    }
 
     if (error || !data) {
       return {
@@ -74,6 +90,9 @@ async function fetchProfileFromSupabase(authUser) {
           (authUser.email ? authUser.email.split('@')[0] : 'Pengguna'),
         role: USER_ROLES.KASIR,
         isActive: true,
+        profileWarning: error
+          ? `Gagal baca profil Supabase: ${error.message}`
+          : `Baris profil untuk ID ${authUser.id} belum ada di tabel profiles Supabase.`,
         mode: 'supabase',
       };
     }
@@ -85,9 +104,16 @@ async function fetchProfileFromSupabase(authUser) {
         fullName: data.full_name || 'Pengguna',
         role: USER_ROLES.KASIR,
         isActive: false,
+        profileWarning: '',
         mode: 'supabase',
       };
     }
+
+    const normalizedRole = String(data.role || '').trim().toLowerCase();
+    const resolvedRole =
+      normalizedRole === USER_ROLES.PEMILIK || normalizedRole === 'owner'
+        ? USER_ROLES.PEMILIK
+        : USER_ROLES.KASIR;
 
     return {
       id: authUser.id,
@@ -95,13 +121,21 @@ async function fetchProfileFromSupabase(authUser) {
       fullName:
         data.full_name ||
         (authUser.email ? authUser.email.split('@')[0] : 'Pengguna'),
-      role:
-        data.role === USER_ROLES.PEMILIK ? USER_ROLES.PEMILIK : USER_ROLES.KASIR,
+      role: resolvedRole,
       isActive: true,
+      profileWarning: '',
       mode: 'supabase',
     };
-  } catch {
-    return null;
+  } catch (err) {
+    return {
+      id: authUser.id,
+      email: authUser.email || '',
+      fullName: authUser.email ? authUser.email.split('@')[0] : 'Pengguna',
+      role: USER_ROLES.KASIR,
+      isActive: true,
+      profileWarning: err?.message || 'Gagal menghubungi server profil.',
+      mode: 'supabase',
+    };
   }
 }
 
@@ -276,6 +310,20 @@ export function AuthProvider({ children }) {
     }
   };
 
+  const refreshProfile = async () => {
+    if (!isSupabaseConfigured || !supabase) return user;
+    const {
+      data: { session },
+    } = await supabase.auth.getSession();
+    if (!session?.user) return null;
+    const profile = await fetchProfileFromSupabase(session.user);
+    if (profile) {
+      setUser(profile);
+      writeCachedUser(profile);
+    }
+    return profile;
+  };
+
   return (
     <AuthContext.Provider
       value={{
@@ -287,6 +335,7 @@ export function AuthProvider({ children }) {
         isSupabaseConfigured,
         loginWithEmail,
         loginAsDemoRole,
+        refreshProfile,
         logout,
       }}
     >

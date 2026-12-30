@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { LogOut, Monitor, Moon, Sun, X } from 'lucide-react';
+import { LogOut, Monitor, Moon, RefreshCw, Sun, X } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { useTheme } from '../contexts/ThemeContext';
 import { formatTanggalHariIni } from '../utils/format';
@@ -7,9 +7,10 @@ import { BottomNav } from './BottomNav';
 import { ConnectionStatusBadge } from './ConnectionStatusBadge';
 
 export function MobileShell({ activeTab, onSelectTab, children }) {
-  const { user, isOwner, logout } = useAuth();
+  const { user, isOwner, logout, refreshProfile } = useAuth();
   const { themeMode, isDark, setThemeMode, toggleLightDark } = useTheme();
   const [confirmLogoutOpen, setConfirmLogoutOpen] = useState(false);
+  const [refreshingRole, setRefreshingRole] = useState(false);
   const tanggalHariIni = formatTanggalHariIni();
   const roleLabel = isOwner ? 'Pemilik' : 'Kasir';
 
@@ -106,6 +107,35 @@ export function MobileShell({ activeTab, onSelectTab, children }) {
                   <X className="h-4 w-4" />
                 </button>
               </div>
+
+              {user?.profileWarning && (
+                <div className="rounded-xl border border-amber-300 bg-amber-50 p-2.5 text-[11px] font-semibold leading-relaxed text-amber-950">
+                  {user.profileWarning}
+                </div>
+              )}
+
+              <button
+                type="button"
+                disabled={refreshingRole}
+                onClick={async () => {
+                  setRefreshingRole(true);
+                  try {
+                    await refreshProfile();
+                  } finally {
+                    setRefreshingRole(false);
+                  }
+                }}
+                className="flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl border border-orange-200 bg-orange-50 text-xs font-extrabold text-[#9A3412] active:scale-95 disabled:opacity-50"
+              >
+                <RefreshCw
+                  className={`h-3.5 w-3.5 ${refreshingRole ? 'animate-spin' : ''}`}
+                />
+                <span>
+                  {refreshingRole
+                    ? 'Memeriksa Peran...'
+                    : 'Segarkan Peran dari Supabase'}
+                </span>
+              </button>
 
               {/* Pilihan Tema 3 Mode */}
               <div>

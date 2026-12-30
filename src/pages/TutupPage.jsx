@@ -10,7 +10,9 @@ import {
   CheckCircle2,
   Copy,
   MessageCircle,
+  Pencil,
   Save,
+  Trash2,
   Wallet,
   X,
 } from 'lucide-react';
@@ -18,12 +20,16 @@ import { useAuth } from '../contexts/AuthContext';
 import { ATTENDANCE_STATUS, db } from '../db/db';
 import {
   DAY_NAMES_ID,
+  deleteHolidayRecord,
+  getAllHolidayRecords,
   getHolidayMap,
   getWeeklyOffDays,
   resolveDayHolidayStatus,
   setDateHolidayStatus,
+  setHolidayDateRange,
   setWeeklyOffDays,
 } from '../db/holidayOps';
+import { deleteCloudRecord } from '../lib/sync';
 import {
   getLocalDateKey,
   getRecentDailyClosings,
@@ -79,6 +85,10 @@ export function TutupPage() {
   const [weeklyOffDays, setWeeklyOffDaysState] = useState(() =>
     getWeeklyOffDays()
   );
+  const [rangeStartDate, setRangeStartDate] = useState(() => getLocalDateKey());
+  const [rangeDurationDays, setRangeDurationDays] = useState('1');
+  const [rangeReason, setRangeReason] = useState('');
+  const [savingRange, setSavingRange] = useState(false);
   const [openingInput, setOpeningInput] = useState(() =>
     readStoredOpeningCash(todayDateKey)
   );
@@ -125,6 +135,7 @@ export function TutupPage() {
     {}
   );
   const holidayMap = useLiveQuery(() => getHolidayMap(), [], {});
+  const allHolidayRecords = useLiveQuery(() => getAllHolidayRecords(), [], []);
   const todayHoliday = useMemo(
     () => resolveDayHolidayStatus(todayDateKey, holidayMap, weeklyOffDays),
     [todayDateKey, holidayMap, weeklyOffDays]
@@ -622,29 +633,181 @@ export function TutupPage() {
         </div>
 
         {isOwner && (
-          <div className="mt-3 border-t border-stone-100 pt-3">
-            <p className="text-[11px] font-bold text-stone-700">
-              Jadwal Libur Rutin Mingguan (Default: Senin)
-            </p>
-            <div className="mt-2 grid grid-cols-7 gap-1">
-              {DAY_NAMES_ID.map((dayName, idx) => {
-                const selected = weeklyOffDays.includes(idx);
-                return (
+          <div className="mt-3 space-y-3 border-t border-stone-100 pt-3">
+            <div>
+              <p className="text-[11px] font-bold text-stone-700">
+                Jadwal Libur Rutin Mingguan (Default: Senin)
+              </p>
+              <div className="mt-2 grid grid-cols-7 gap-1">
+                {DAY_NAMES_ID.map((dayName, idx) => {
+                  const selected = weeklyOffDays.includes(idx);
+                  return (
+                    <button
+                      key={dayName}
+                      type="button"
+                      onClick={() => toggleRoutineOffDay(idx)}
+                      className={`min-h-[40px] rounded-lg border text-[10px] font-extrabold transition ${
+                        selected
+                          ? 'border-[#9A3412] bg-[#9A3412] text-white'
+                          : 'border-stone-200 bg-stone-50 text-stone-700'
+                      }`}
+                    >
+                      {dayName.slice(0, 3)}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Jadwalkan Libur Khusus (Kapan & Berapa Lama) */}
+            <div className="space-y-2 rounded-xl border border-amber-200 bg-amber-50/70 p-3">
+              <p className="text-xs font-extrabold text-amber-950">
+                Atur Jadwal Libur (Kapan &amp; Berapa Lama)
+              </p>
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="block text-[10px] font-bold text-stone-700">
+                    Mulai Tanggal
+                  </label>
+                  <input
+                    type="date"
+                    value={rangeStartDate}
+                    onChange={(e) => setRangeStartDate(e.target.value)}
+                    className="mt-1 min-h-[42px] w-full rounded-xl border border-stone-300 bg-white px-2 text-xs font-bold text-stone-900"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[10px] font-bold text-stone-700">
+                    Berapa Hari?
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={30}
+                    value={rangeDurationDays}
+                    onChange={(e) => setRangeDurationDays(e.target.value)}
+                    className="mt-1 min-h-[42px] w-full rounded-xl border border-stone-300 bg-white px-2.5 text-xs font-extrabold text-stone-900"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-5 gap-1">
+                {[1, 2, 3, 5, 7].map((d) => (
                   <button
-                    key={dayName}
+                    key={d}
                     type="button"
-                    onClick={() => toggleRoutineOffDay(idx)}
-                    className={`min-h-[40px] rounded-lg border text-[10px] font-extrabold transition ${
-                      selected
+                    onClick={() => setRangeDurationDays(String(d))}
+                    className={`min-h-[36px] rounded-lg border text-[11px] font-bold ${
+                      Number(rangeDurationDays) === d
                         ? 'border-[#9A3412] bg-[#9A3412] text-white'
-                        : 'border-stone-200 bg-stone-50 text-stone-700'
+                        : 'border-amber-200 bg-white text-amber-950'
                     }`}
                   >
-                    {dayName.slice(0, 3)}
+                    {d} hr
                   </button>
-                );
-              })}
+                ))}
+              </div>
+
+              <input
+                type="text"
+                placeholder="Alasan libur (mis. Libur Lebaran / Pulang Kampung)"
+                value={rangeReason}
+                onChange={(e) => setRangeReason(e.target.value)}
+                className="min-h-[42px] w-full rounded-xl border border-stone-300 bg-white px-3 text-xs text-stone-900 outline-none focus:border-[#9A3412]"
+              />
+
+              <button
+                type="button"
+                disabled={savingRange}
+                onClick={async () => {
+                  setSavingRange(true);
+                  try {
+                    const savedList = await setHolidayDateRange({
+                      startDateKey: rangeStartDate,
+                      durationDays: Number(rangeDurationDays) || 1,
+                      reason: rangeReason.trim() || 'Warung libur',
+                      markEmployeesOff: true,
+                    });
+                    setSuccessMsg(
+                      `Jadwal libur ${savedList.length} hari (mulai ${rangeStartDate}) tersimpan.`
+                    );
+                    setRangeReason('');
+                    triggerSync();
+                  } finally {
+                    setSavingRange(false);
+                  }
+                }}
+                className="flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl bg-[#9A3412] text-xs font-extrabold text-white active:scale-[0.98] disabled:opacity-50"
+              >
+                <CalendarOff className="h-4 w-4" />
+                <span>
+                  {savingRange
+                    ? 'Menyimpan...'
+                    : `Simpan Libur (${Number(rangeDurationDays) || 1} Hari)`}
+                </span>
+              </button>
             </div>
+
+            {/* Daftar Jadwal Libur Tersimpan (Bisa Edit / Hapus) */}
+            {allHolidayRecords.length > 0 && (
+              <div className="space-y-1.5">
+                <p className="text-[11px] font-bold text-stone-600">
+                  Catatan Jadwal Libur / Buka Khusus ({allHolidayRecords.length})
+                </p>
+                {allHolidayRecords.slice(0, 10).map((rec) => (
+                  <div
+                    key={rec.id}
+                    className="flex items-center justify-between gap-2 rounded-xl border border-stone-200 bg-stone-50/70 px-3 py-2 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <p className="font-extrabold text-stone-900">
+                        {rec.date}{' '}
+                        <span
+                          className={`ml-1 rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                            rec.is_closed
+                              ? 'bg-amber-100 text-amber-900'
+                              : 'bg-emerald-100 text-emerald-800'
+                          }`}
+                        >
+                          {rec.is_closed ? 'Libur' : 'Buka Khusus'}
+                        </span>
+                      </p>
+                      {rec.reason && (
+                        <p className="truncate text-[11px] text-stone-500">
+                          {rec.reason}
+                        </p>
+                      )}
+                    </div>
+                    <div className="flex shrink-0 items-center gap-1">
+                      <button
+                        type="button"
+                        aria-label={`Ubah jadwal ${rec.date}`}
+                        onClick={() => {
+                          setRangeStartDate(rec.date);
+                          setRangeDurationDays('1');
+                          setRangeReason(rec.reason || '');
+                        }}
+                        className="flex h-8 w-8 items-center justify-center rounded-lg border border-stone-200 bg-white text-stone-600"
+                      >
+                        <Pencil className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={`Hapus jadwal ${rec.date}`}
+                        onClick={async () => {
+                          await deleteHolidayRecord(rec.id);
+                          await deleteCloudRecord('warung_holidays', rec.id);
+                          setSuccessMsg(`Catatan jadwal ${rec.date} dihapus.`);
+                        }}
+                        className="flex h-8 w-8 items-center justify-center rounded-lg border border-rose-200 bg-rose-50 text-rose-700"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         )}
       </section>
