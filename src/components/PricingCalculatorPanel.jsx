@@ -68,6 +68,11 @@ export function PricingCalculatorPanel({ ojolPct = 20 }) {
     [],
     []
   );
+  const ingredients = useLiveQuery(
+    () => db.ingredients.orderBy('sort_order').toArray(),
+    [],
+    []
+  );
   const todaySummary = useLiveQuery(() => getTodaySummary(), [], {
     bahanExpenses: 0,
     operasionalExpenses: 0,
@@ -101,14 +106,21 @@ export function PricingCalculatorPanel({ ojolPct = 20 }) {
     return Math.round(sum / foodMenus.length);
   }, [activeMenus]);
 
-  // Total stok harian dari menu makanan yang diatur stoknya
+  // Total stok harian dari bahan stok utama (atau fallback ke daily_stock menu lama)
   const totalConfiguredStock = useMemo(() => {
+    const activeIngs = ingredients.filter((ing) => ing.is_active !== false);
+    if (activeIngs.length > 0) {
+      return activeIngs.reduce(
+        (max, ing) => Math.max(max, Math.max(0, Number(ing.current_stock) || 0)),
+        0
+      );
+    }
     return activeMenus.reduce(
       (sum, m) =>
         sum + (typeof m.daily_stock === 'number' ? m.daily_stock : 0),
       0
     );
-  }, [activeMenus]);
+  }, [activeMenus, ingredients]);
 
   useEffect(() => {
     if (activeMenus.length === 0) {

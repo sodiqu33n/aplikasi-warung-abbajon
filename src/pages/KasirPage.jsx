@@ -43,6 +43,7 @@ import {
 } from '../db/holidayOps';
 import {
   getLocalDateKey,
+  getMenuAvailability,
   getTodayTransactionsWithItems,
   saveTransaction,
   TAKEAWAY_FEE_AMOUNT,
@@ -127,6 +128,12 @@ export function KasirPage() {
     []
   );
 
+  const ingredients = useLiveQuery(
+    () => db.ingredients.orderBy('sort_order').toArray(),
+    [],
+    []
+  );
+
   const todayTransactions = useLiveQuery(
     () => getTodayTransactionsWithItems(),
     [],
@@ -157,6 +164,19 @@ export function KasirPage() {
     () => toppings.filter((item) => item.is_active !== false),
     [toppings]
   );
+
+  const activeIngredients = useMemo(
+    () => ingredients.filter((item) => item.is_active !== false),
+    [ingredients]
+  );
+
+  const ingredientMap = useMemo(() => {
+    const map = {};
+    for (const ing of ingredients) {
+      map[ing.id] = ing;
+    }
+    return map;
+  }, [ingredients]);
 
   // Jumlah per menu yang sedang ada di keranjang (untuk badge cepat di kartu menu)
   const cartQtyByMenu = useMemo(() => {
@@ -573,6 +593,54 @@ export function KasirPage() {
         </section>
       )}
 
+      {/* Strip Ringkas Stok Bahan Hari Ini (Mie, Bakso, Ceker, dll.) */}
+      {activeIngredients.length > 0 && (
+        <section
+          aria-label="Ringkasan stok bahan"
+          className="rounded-2xl border border-stone-200 bg-white px-3.5 py-2.5 shadow-xs"
+        >
+          <div className="mb-1.5 flex items-center justify-between gap-2">
+            <span className="flex items-center gap-1.5 text-[11px] font-extrabold text-stone-700">
+              <Boxes className="h-3.5 w-3.5 text-[#9A3412]" />
+              <span>Stok Bahan Hari Ini</span>
+            </span>
+            <button
+              type="button"
+              onClick={() => setIsStockSheetOpen(true)}
+              className="text-[11px] font-extrabold text-[#9A3412] underline"
+            >
+              Atur / Tambah
+            </button>
+          </div>
+          <div className="flex gap-1.5 overflow-x-auto pb-0.5">
+            {activeIngredients.map((ing) => {
+              const stock = Math.max(0, Number(ing.current_stock) || 0);
+              const lowLimit = Number(ing.low_stock_threshold ?? 5);
+              const pillClass =
+                stock <= 0
+                  ? 'border-rose-300 bg-rose-50 text-rose-800'
+                  : stock <= lowLimit
+                    ? 'border-amber-300 bg-amber-50 text-amber-900'
+                    : 'border-emerald-200 bg-emerald-50 text-emerald-900';
+
+              return (
+                <button
+                  key={ing.id}
+                  type="button"
+                  onClick={() => setIsStockSheetOpen(true)}
+                  className={`flex shrink-0 items-center gap-1 rounded-xl border px-2.5 py-1.5 text-[11px] font-extrabold transition active:scale-95 ${pillClass}`}
+                >
+                  <span>{ing.name}:</span>
+                  <span>
+                    {stock <= 0 ? 'Habis' : `${stock} ${ing.unit}`}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
       {/* Grid Menu Besar */}
       <section aria-label="Daftar menu utama">
         <div className="mb-2.5 flex items-center justify-between">
@@ -600,9 +668,10 @@ export function KasirPage() {
               CATEGORY_META[MENU_CATEGORIES.MIE_AYAM];
             const CategoryIcon = meta.Icon;
             const qtyInCart = cartQtyByMenu[menu.id] || 0;
-            const hasStock = typeof menu.daily_stock === 'number';
-            const stockOut = hasStock && menu.daily_stock <= 0;
-            const stockLow = hasStock && menu.daily_stock > 0 && menu.daily_stock <= 5;
+            const avail = getMenuAvailability(menu, ingredientMap);
+            const hasStock = avail.hasStockTracking;
+            const stockOut = avail.isOut;
+            const stockLow = avail.isLow;
 
             return (
               <button
@@ -610,7 +679,7 @@ export function KasirPage() {
                 type="button"
                 onClick={() => setActiveMenu(menu)}
                 className={`relative flex min-h-[112px] flex-col justify-between rounded-2xl border p-3.5 text-left shadow-xs transition active:scale-[0.97] ${meta.cardClass} ${
-                  stockOut ? 'opacity-65' : ''
+                  stockOut ? 'opacity-70' : ''
                 }`}
               >
                 <div className="flex items-center justify-between gap-1">
@@ -634,7 +703,7 @@ export function KasirPage() {
                             : 'bg-white/90 text-stone-700'
                       }`}
                     >
-                      {stockOut ? 'Habis' : `Sisa ${menu.daily_stock}`}
+                      {stockOut ? 'Habis' : `Sisa ${avail.availablePortions}`}
                     </span>
                   ) : null}
                 </div>
@@ -832,6 +901,7 @@ export function KasirPage() {
       <MenuModifierSheet
         menu={activeMenu}
         toppings={activeToppings}
+        ingredientMap={ingredientMap}
         onClose={() => setActiveMenu(null)}
         onAddToCart={handleAddToCart}
       />
@@ -865,10 +935,10 @@ export function KasirPage() {
         onClose={() => setReceiptTx(null)}
       />
 
-      {/* Sheet Atur Stok Porsi Harian */}
+      {/* Sheet Atur Stok Bahan Harian */}
       <DailyStockSheet
         isOpen={isStockSheetOpen}
-        menus={activeMenus}
+        ingredients={activeIngredients}
         onClose={() => setIsStockSheetOpen(false)}
         onSaved={() => triggerSync()}
       />

@@ -44,6 +44,7 @@ html.dark .bg-\[\#FFFDF9\] {
 html.dark .bg-white,
 html.dark .bg-white\/95,
 html.dark .bg-white\/90,
+html.dark .bg-white\/80,
 html.dark .bg-white\/70 {
   background-color: #211d1a !important;
 }
@@ -68,7 +69,8 @@ html.dark .bg-amber-50,
 html.dark .bg-amber-50\/95,
 html.dark .bg-amber-50\/90,
 html.dark .bg-amber-50\/80,
-html.dark .bg-amber-50\/70 {
+html.dark .bg-amber-50\/70,
+html.dark .bg-amber-50\/50 {
   background-color: #2b2114 !important;
 }
 
@@ -103,6 +105,7 @@ html.dark .bg-emerald-50\/95,
 html.dark .bg-emerald-50\/90,
 html.dark .bg-emerald-50\/80,
 html.dark .bg-emerald-50\/70,
+html.dark .bg-emerald-50\/60,
 html.dark .bg-emerald-50\/40,
 html.dark .bg-\[\#ECFDF5\] {
   background-color: #13261d !important;
@@ -117,6 +120,7 @@ html.dark .bg-emerald-200\/80 {
 html.dark .bg-rose-50,
 html.dark .bg-rose-50\/80,
 html.dark .bg-rose-50\/70,
+html.dark .bg-rose-50\/50,
 html.dark .bg-rose-50\/40 {
   background-color: #2c161b !important;
 }

@@ -6,7 +6,7 @@ import {
   SYNC_STATUS,
   TRANSACTION_STATUS,
 } from '../db/db';
-import { parseToppingsJson } from '../db/operations';
+import { parseRecipeJson, parseToppingsJson } from '../db/operations';
 import { isSupabaseConfigured, supabase } from './supabase';
 
 const LAST_SYNCED_STORAGE_KEY = 'abbajon_last_synced_at';
@@ -163,6 +163,12 @@ function toSupabaseRow(tableName, record) {
       toppings_json: parseToppingsJson(rest.toppings_json),
     };
   }
+  if (tableName === 'menus' || tableName === 'toppings') {
+    return {
+      ...rest,
+      recipe_json: parseRecipeJson(rest.recipe_json),
+    };
+  }
   return rest;
 }
 
@@ -172,6 +178,14 @@ function fromSupabaseRow(tableName, row) {
     return {
       ...row,
       toppings_json: JSON.stringify(parsed),
+      sync_status: SYNC_STATUS.SYNCED,
+    };
+  }
+  if (tableName === 'menus' || tableName === 'toppings') {
+    const parsed = parseRecipeJson(row.recipe_json);
+    return {
+      ...row,
+      recipe_json: JSON.stringify(parsed),
       sync_status: SYNC_STATUS.SYNCED,
     };
   }
@@ -258,9 +272,22 @@ async function pushPendingTable(
     return pendingRecords.length;
   }
 
-  const { error } = await supabase
+  let { error } = await supabase
     .from(tableName)
     .upsert(payload, { onConflict });
+
+  // Fallback halus bila migrasi Tahap 9 (kolom recipe_json) belum dijalankan di Supabase
+  if (
+    error &&
+    (tableName === 'menus' || tableName === 'toppings') &&
+    isMissingSchemaError(error)
+  ) {
+    const strippedPayload = payload.map(({ recipe_json: _ignored, ...rest }) => rest);
+    const retry = await supabase
+      .from(tableName)
+      .upsert(strippedPayload, { onConflict });
+    error = retry.error;
+  }
 
   if (error) {
     if (optional && isMissingSchemaError(error)) return 0;
@@ -375,7 +402,42 @@ async function mergeCloudRowsIntoTable(
 }
 
 /**
- * Menarik pembaruan master menu, topping, template belanja, karyawan, kasbon,
+ * Khusus peran Kasir: kirim perubahan jumlah stok bahan (current_stock) memakai UPDATE
+ * (bukan UPSERT) agar selalu lolos kebijakan RLS yang membatasi Kasir hanya boleh UPDATE stok.
+ */
+async function pushPendingIngredientStockForKasir() {
+  const pending = await db.ingredients
+    .where('sync_status')
+    .equals(SYNC_STATUS.PENDING)
+    .toArray();
+
+  if (pending.length === 0) return 0;
+
+  let pushed = 0;
+  for (const record of pending) {
+    const { error } = await supabase
+      .from('ingredients')
+      .update({
+        current_stock: Math.max(0, Math.round(Number(record.current_stock) || 0)),
+      })
+      .eq('id', record.id);
+
+    if (error) {
+      if (isMissingSchemaError(error)) return pushed;
+      throw new Error(`Gagal kirim stok bahan: ${error.message}`);
+    }
+
+    await db.ingredients.update(record.id, {
+      sync_status: SYNC_STATUS.SYNCED,
+    });
+    pushed += 1;
+  }
+
+  return pushed;
+}
+
+/**
+ * Menarik pembaruan master menu, topping, bahan stok, template belanja, karyawan, kasbon,
  * dan jadwal libur terbaru dari Supabase ke Dexie.js.
  */
 export async function pullMasterDataFromCloud({
@@ -387,6 +449,7 @@ export async function pullMasterDataFromCloud({
   const [
     menusRes,
     toppingsRes,
+    ingredientsRes,
     templatesRes,
     employeesRes,
     kasbonsRes,
@@ -395,6 +458,10 @@ export async function pullMasterDataFromCloud({
     supabase.from('menus').select('*').order('sort_order', { ascending: true }),
     supabase
       .from('toppings')
+      .select('*')
+      .order('sort_order', { ascending: true }),
+    supabase
+      .from('ingredients')
       .select('*')
       .order('sort_order', { ascending: true }),
     supabase
@@ -426,7 +493,9 @@ export async function pullMasterDataFromCloud({
     );
   }
 
-  // Tabel Tahap 5–8 opsional bila migrasi SQL belum dijalankan di Supabase
+  // Tabel Tahap 5–9 opsional bila migrasi SQL belum dijalankan di Supabase
+  const hasIngredientsData =
+    !ingredientsRes.error && Array.isArray(ingredientsRes.data);
   const hasEmployeesData =
     !employeesRes.error && Array.isArray(employeesRes.data);
   const hasKasbonsData = !kasbonsRes.error && Array.isArray(kasbonsRes.data);
@@ -439,6 +508,7 @@ export async function pullMasterDataFromCloud({
     [
       db.menus,
       db.toppings,
+      db.ingredients,
       db.expense_templates,
       db.employees,
       db.kasbons,
@@ -456,6 +526,14 @@ export async function pullMasterDataFromCloud({
         pulled += await mergeCloudRowsIntoTable('toppings', toppingsRes.data, {
           replaceSynced: replaceLocal,
         });
+      }
+
+      if (hasIngredientsData) {
+        pulled += await mergeCloudRowsIntoTable(
+          'ingredients',
+          ingredientsRes.data,
+          { replaceSynced: replaceLocal }
+        );
       }
 
       if (Array.isArray(templatesRes.data)) {
@@ -694,10 +772,14 @@ export async function syncNow({ role = 'kasir' } = {}) {
 
     // 1. Pemilik boleh push perubahan master data & karyawan
     if (role === 'pemilik') {
+      pushedCount += await pushPendingTable('ingredients', { optional: true });
       pushedCount += await pushPendingTable('menus');
       pushedCount += await pushPendingTable('toppings');
       pushedCount += await pushPendingTable('expense_templates');
       pushedCount += await pushPendingTable('employees', { optional: true });
+    } else {
+      // Kasir hanya kirim pembaruan angka stok bahan (UPDATE, bukan UPSERT)
+      pushedCount += await pushPendingIngredientStockForKasir();
     }
 
     // 2. Semua peran push data operasional (urut sesuai foreign key)
@@ -805,7 +887,7 @@ export async function deleteCloudRecord(tableName, id) {
  * Tidak mempengaruhi riwayat transaksi maupun catatan pengeluaran yang sudah tersimpan.
  */
 export async function clearCloudTable(tableName) {
-  const allowed = ['menus', 'toppings', 'expense_templates'];
+  const allowed = ['menus', 'toppings', 'ingredients', 'expense_templates'];
   if (!allowed.includes(tableName)) return false;
   if (!isSupabaseConfigured || !supabase) return true;
   if (typeof navigator !== 'undefined' && !navigator.onLine) return false;
@@ -894,7 +976,7 @@ export async function fetchCloudDashboardToday(referenceDate = new Date()) {
     999
   ).toISOString();
 
-  const [txRes, expRes, otherIncRes] = await Promise.all([
+  const [txRes, expRes, otherIncRes, ingRes] = await Promise.all([
     supabase
       .from('transactions')
       .select('*, transaction_items(*)')
@@ -912,6 +994,10 @@ export async function fetchCloudDashboardToday(referenceDate = new Date()) {
       .select('*')
       .gte('created_at', startOfDay)
       .lte('created_at', endOfDay),
+    supabase
+      .from('ingredients')
+      .select('*')
+      .order('sort_order', { ascending: true }),
   ]);
 
   if (txRes.error) {
@@ -930,9 +1016,12 @@ export async function fetchCloudDashboardToday(referenceDate = new Date()) {
   }));
 
   const expenses = expRes.data || [];
-  const otherIncomes = !otherIncRes.error && Array.isArray(otherIncRes.data)
-    ? otherIncRes.data
-    : [];
+  const otherIncomes =
+    !otherIncRes.error && Array.isArray(otherIncRes.data)
+      ? otherIncRes.data
+      : [];
+  const ingredients =
+    !ingRes.error && Array.isArray(ingRes.data) ? ingRes.data : [];
 
   let totalSales = 0;
   let cashSales = 0;
@@ -984,6 +1073,7 @@ export async function fetchCloudDashboardToday(referenceDate = new Date()) {
     fetchedAt,
     transactions,
     expenses,
+    ingredients,
     summary: {
       transactionCount,
       voidedCount,

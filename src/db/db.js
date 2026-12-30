@@ -85,6 +85,7 @@ export const WALLET_TYPES = Object.freeze({
 export const OPERATIONAL_TABLES = Object.freeze([
   'menus',
   'toppings',
+  'ingredients',
   'transactions',
   'transaction_items',
   'expenses',
@@ -225,6 +226,41 @@ class WarungAbbajonDB extends Dexie {
       open_bills: 'id, label, created_at, updated_at',
     });
 
+    // Versi 5 — Tahap 9: Stok Bahan Bersama (Mie, Bakso, Ceker, dll.) + Resep Menu & Topping
+    this.version(5).stores({
+      menus:
+        'id, name, category, price, is_active, sort_order, created_at, updated_at, sync_status',
+      toppings:
+        'id, name, price, is_active, sort_order, created_at, updated_at, sync_status',
+      ingredients:
+        'id, name, is_active, sort_order, created_at, updated_at, sync_status',
+      transactions:
+        'id, order_type, payment_method, total_amount, status, cashier_id, created_at, updated_at, sync_status',
+      transaction_items:
+        'id, transaction_id, menu_id, created_at, updated_at, sync_status',
+      expenses:
+        'id, item_name, category, amount, source, created_at, updated_at, sync_status',
+      daily_closings: 'id, date, created_at, updated_at, sync_status',
+      expense_templates:
+        'id, name, default_category, is_active, sort_order, created_at, updated_at, sync_status',
+      employees:
+        'id, name, position, pay_type, is_active, created_at, updated_at, sync_status',
+      attendances:
+        'id, employee_id, date, [employee_id+date], status, created_at, updated_at, sync_status',
+      kasbons:
+        'id, borrower_type, employee_id, status, source, created_at, updated_at, sync_status',
+      payrolls:
+        'id, employee_id, period_start, period_end, created_at, updated_at, sync_status',
+      other_incomes:
+        'id, category, source, created_at, updated_at, sync_status',
+      wallet_transfers:
+        'id, from_wallet, to_wallet, created_at, updated_at, sync_status',
+      recurring_bills:
+        'id, due_day, is_active, created_at, updated_at, sync_status',
+      warung_holidays: 'id, date, is_closed, created_at, updated_at, sync_status',
+      open_bills: 'id, label, created_at, updated_at',
+    });
+
     // Otomatis isi UUID v4, created_at, updated_at, dan sync_status pada semua tabel operasional
     for (const tableName of OPERATIONAL_TABLES) {
       const table = this.table(tableName);
@@ -280,6 +316,7 @@ export async function getLocalDatabaseSummary() {
   const [
     menus,
     toppings,
+    ingredients,
     expenseTemplates,
     transactions,
     expenses,
@@ -291,6 +328,7 @@ export async function getLocalDatabaseSummary() {
   ] = await Promise.all([
     db.menus.count(),
     db.toppings.count(),
+    db.ingredients.count(),
     db.expense_templates.count(),
     db.transactions.count(),
     db.expenses.count(),
@@ -304,6 +342,7 @@ export async function getLocalDatabaseSummary() {
   return {
     menus,
     toppings,
+    ingredients,
     expenseTemplates,
     transactions,
     expenses,

@@ -1,8 +1,19 @@
 import { useEffect, useState } from 'react';
-import { Minus, Plus, ShoppingBag, X } from 'lucide-react';
+import { AlertTriangle, Minus, Plus, ShoppingBag, X } from 'lucide-react';
+import {
+  getMenuAvailability,
+  getToppingAvailability,
+  parseRecipeJson,
+} from '../db/operations';
 import { formatRupiah } from '../utils/format';
 
-export function MenuModifierSheet({ menu, toppings, onClose, onAddToCart }) {
+export function MenuModifierSheet({
+  menu,
+  toppings,
+  ingredientMap = {},
+  onClose,
+  onAddToCart,
+}) {
   const [qty, setQty] = useState(1);
   const [toppingQuantities, setToppingQuantities] = useState({});
 
@@ -40,6 +51,50 @@ export function MenuModifierSheet({ menu, toppings, onClose, onAddToCart }) {
   );
   const unitPrice = (Number(menu.price) || 0) + toppingUnitCost;
   const subtotal = unitPrice * qty;
+
+  // Hitung peringatan stok bahan (Opsi A: tampilkan peringatan ramah, tetap boleh dijual)
+  const stockWarnings = [];
+  const neededByIngredient = new Map();
+
+  for (const entry of parseRecipeJson(menu.recipe_json)) {
+    neededByIngredient.set(
+      entry.ingredient_id,
+      (neededByIngredient.get(entry.ingredient_id) || 0) + entry.qty * qty
+    );
+  }
+  for (const t of selectedToppings) {
+    const tObj = toppings.find((item) => item.id === t.id);
+    for (const entry of parseRecipeJson(tObj?.recipe_json)) {
+      neededByIngredient.set(
+        entry.ingredient_id,
+        (neededByIngredient.get(entry.ingredient_id) || 0) +
+          entry.qty * t.qty * qty
+      );
+    }
+  }
+  for (const [ingId, needed] of neededByIngredient.entries()) {
+    const ing = ingredientMap[ingId];
+    if (!ing || ing.is_active === false) continue;
+    const stock = Math.max(0, Number(ing.current_stock) || 0);
+    if (stock === 0) {
+      stockWarnings.push(`Stok ${ing.name} sedang Habis (0 ${ing.unit})`);
+    } else if (needed > stock) {
+      stockWarnings.push(
+        `Stok ${ing.name} tinggal ${stock} ${ing.unit} (pesanan butuh ${needed} ${ing.unit})`
+      );
+    }
+  }
+  const menuAvail = getMenuAvailability(menu, ingredientMap);
+  if (
+    stockWarnings.length === 0 &&
+    menuAvail.mode === 'legacy' &&
+    menuAvail.availablePortions !== null &&
+    qty > menuAvail.availablePortions
+  ) {
+    stockWarnings.push(
+      `Stok ${menu.name} tinggal ${menuAvail.availablePortions} porsi`
+    );
+  }
 
   const handleConfirm = () => {
     onAddToCart({
@@ -93,6 +148,22 @@ export function MenuModifierSheet({ menu, toppings, onClose, onAddToCart }) {
 
         {/* Isi scrollable */}
         <div className="flex-1 space-y-4 overflow-y-auto px-4 py-4">
+          {stockWarnings.length > 0 && (
+            <div
+              role="status"
+              className="flex items-start gap-2 rounded-2xl border border-amber-300 bg-amber-50 p-3 text-xs leading-relaxed text-amber-950"
+            >
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
+              <div>
+                <p className="font-extrabold">Peringatan Stok Bahan</p>
+                <p className="mt-0.5">
+                  {stockWarnings.join(' • ')}. Tetap bisa dijual jika stok fisik
+                  di dapur masih ada.
+                </p>
+              </div>
+            </div>
+          )}
+
           {/* Jumlah Porsi */}
           <div className="flex items-center justify-between rounded-2xl border border-stone-200 bg-white p-3.5 shadow-xs">
             <div>
@@ -146,6 +217,10 @@ export function MenuModifierSheet({ menu, toppings, onClose, onAddToCart }) {
                 {toppings.map((topping) => {
                   const currentQty = toppingQuantities[topping.id] || 0;
                   const isSelected = currentQty > 0;
+                  const toppingAvail = getToppingAvailability(
+                    topping,
+                    ingredientMap
+                  );
 
                   return (
                     <div
@@ -157,9 +232,26 @@ export function MenuModifierSheet({ menu, toppings, onClose, onAddToCart }) {
                       }`}
                     >
                       <div className="min-w-0">
-                        <p className="truncate text-sm font-bold text-stone-900">
-                          {topping.name}
-                        </p>
+                        <div className="flex items-center gap-1.5">
+                          <p className="truncate text-sm font-bold text-stone-900">
+                            {topping.name}
+                          </p>
+                          {toppingAvail.hasStockTracking && (
+                            <span
+                              className={`shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-extrabold ${
+                                toppingAvail.isOut
+                                  ? 'bg-rose-100 text-rose-700'
+                                  : toppingAvail.isLow
+                                    ? 'bg-amber-100 text-amber-900'
+                                    : 'bg-stone-100 text-stone-600'
+                              }`}
+                            >
+                              {toppingAvail.isOut
+                                ? 'Habis'
+                                : `Sisa ${toppingAvail.availableQty}`}
+                            </span>
+                          )}
+                        </div>
                         <p className="text-xs font-semibold text-[#9A3412]">
                           +{formatRupiah(topping.price)}
                         </p>

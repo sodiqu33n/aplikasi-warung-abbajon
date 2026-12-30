@@ -3,9 +3,11 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import {
   ArrowDown,
   ArrowUp,
+  Boxes,
   Camera,
   CheckCircle2,
   Copy,
+  Minus,
   Pencil,
   Plus,
   Search,
@@ -19,10 +21,14 @@ import { db, EXPENSE_CATEGORIES, MENU_CATEGORIES } from '../db/db';
 import {
   clearMasterTable,
   deleteExpenseTemplateItem,
+  deleteIngredientItem,
   deleteMenuItem,
   deleteToppingItem,
+  parseRecipeJson,
+  setIngredientStock,
   swapMasterSortOrder,
   upsertExpenseTemplateItem,
+  upsertIngredientItem,
   upsertMenuItem,
   upsertToppingItem,
 } from '../db/operations';
@@ -40,6 +46,7 @@ import { compressThumbnailImage } from '../utils/imageCompress';
 const SECTION_TABS = [
   { id: 'menus', label: 'Menu', Icon: UtensilsCrossed },
   { id: 'toppings', label: 'Topping', Icon: Soup },
+  { id: 'ingredients', label: 'Bahan', Icon: Boxes },
   { id: 'templates', label: 'Belanja', Icon: ShoppingBasket },
 ];
 
@@ -48,6 +55,8 @@ const CATEGORY_LABELS = {
   [MENU_CATEGORIES.BAKSO]: 'Bakso',
   [MENU_CATEGORIES.MINUMAN]: 'Minuman',
 };
+
+const UNIT_PRESETS = ['pcs', 'porsi', 'butir', 'gulung'];
 
 export function MenuManagerPanel() {
   const { triggerSync } = useSync();
@@ -59,6 +68,10 @@ export function MenuManagerPanel() {
   const [priceInput, setPriceInput] = useState('');
   const [iconInput, setIconInput] = useState('');
   const [imageUrlInput, setImageUrlInput] = useState('');
+  const [recipeQtyMap, setRecipeQtyMap] = useState({}); // { [ingredient_id]: qty }
+  const [unitInput, setUnitInput] = useState('pcs');
+  const [stockInput, setStockInput] = useState('30');
+  const [lowThresholdInput, setLowThresholdInput] = useState('5');
   const [isActiveInput, setIsActiveInput] = useState(true);
   const [isCompressing, setIsCompressing] = useState(false);
   const [deleteConfirmId, setDeleteConfirmId] = useState(null);
@@ -78,11 +91,29 @@ export function MenuManagerPanel() {
     [],
     []
   );
+  const ingredients = useLiveQuery(
+    () => db.ingredients.orderBy('sort_order').toArray(),
+    [],
+    []
+  );
   const templates = useLiveQuery(
     () => db.expense_templates.orderBy('sort_order').toArray(),
     [],
     []
   );
+
+  const activeIngredients = useMemo(
+    () => ingredients.filter((item) => item.is_active !== false),
+    [ingredients]
+  );
+
+  const ingredientById = useMemo(() => {
+    const map = {};
+    for (const ing of ingredients) {
+      map[ing.id] = ing;
+    }
+    return map;
+  }, [ingredients]);
 
   const resetForm = () => {
     setEditingId(null);
@@ -91,6 +122,10 @@ export function MenuManagerPanel() {
     setPriceInput('');
     setIconInput('');
     setImageUrlInput('');
+    setRecipeQtyMap({});
+    setUnitInput('pcs');
+    setStockInput('30');
+    setLowThresholdInput('5');
     setIsActiveInput(true);
     setErrorMsg('');
   };
@@ -111,11 +146,48 @@ export function MenuManagerPanel() {
     setPriceInput(item.price !== undefined ? String(item.price) : '');
     setIconInput(item.icon || '');
     setImageUrlInput(item.image_url || '');
+    setUnitInput(item.unit || 'pcs');
+    setStockInput(
+      item.current_stock !== undefined ? String(item.current_stock) : '0'
+    );
+    setLowThresholdInput(
+      item.low_stock_threshold !== undefined
+        ? String(item.low_stock_threshold)
+        : '5'
+    );
+
+    const parsedRecipe = parseRecipeJson(item.recipe_json);
+    const nextRecipeMap = {};
+    for (const entry of parsedRecipe) {
+      nextRecipeMap[entry.ingredient_id] = entry.qty;
+    }
+    setRecipeQtyMap(nextRecipeMap);
+
     setIsActiveInput(item.is_active !== false);
     setDeleteConfirmId(null);
     setErrorMsg('');
     setFeedback('');
   };
+
+  const updateRecipeIngredientQty = (ingredientId, delta) => {
+    setRecipeQtyMap((prev) => {
+      const nextVal = Math.max(0, (Number(prev[ingredientId]) || 0) + delta);
+      if (nextVal === 0) {
+        const clone = { ...prev };
+        delete clone[ingredientId];
+        return clone;
+      }
+      return { ...prev, [ingredientId]: nextVal };
+    });
+  };
+
+  const buildRecipeArrayFromMap = () =>
+    Object.entries(recipeQtyMap)
+      .map(([ingredient_id, qty]) => ({
+        ingredient_id,
+        qty: Math.max(0, Math.round(Number(qty) || 0)),
+      }))
+      .filter((entry) => entry.qty > 0);
 
   const handlePickPhoto = async (event) => {
     const file = event.target.files?.[0];
@@ -138,6 +210,9 @@ export function MenuManagerPanel() {
     setErrorMsg('');
     setFeedback('');
     const numericPrice = Number(String(priceInput).replace(/\D/g, '')) || 0;
+    const numericStock = Number(String(stockInput).replace(/\D/g, '')) || 0;
+    const numericLow = Number(String(lowThresholdInput).replace(/\D/g, '')) || 0;
+    const recipeEntries = buildRecipeArrayFromMap();
 
     try {
       setIsSaving(true);
@@ -149,6 +224,7 @@ export function MenuManagerPanel() {
           price: numericPrice,
           icon: iconInput,
           image_url: imageUrlInput,
+          recipe_json: recipeEntries,
           is_active: isActiveInput,
         });
         setFeedback(
@@ -161,12 +237,27 @@ export function MenuManagerPanel() {
           id: editingId,
           name: nameInput,
           price: numericPrice,
+          recipe_json: recipeEntries,
           is_active: isActiveInput,
         });
         setFeedback(
           editingId
             ? `Topping "${nameInput.trim()}" berhasil diperbarui.`
             : `Topping baru "${nameInput.trim()}" ditambahkan.`
+        );
+      } else if (section === 'ingredients') {
+        await upsertIngredientItem({
+          id: editingId,
+          name: nameInput,
+          unit: unitInput,
+          current_stock: numericStock,
+          low_stock_threshold: numericLow,
+          is_active: isActiveInput,
+        });
+        setFeedback(
+          editingId
+            ? `Bahan "${nameInput.trim()}" berhasil diperbarui.`
+            : `Bahan stok "${nameInput.trim()}" (${numericStock} ${unitInput.trim() || 'pcs'}) ditambahkan.`
         );
       } else {
         await upsertExpenseTemplateItem({
@@ -202,6 +293,7 @@ export function MenuManagerPanel() {
         price: item.price,
         icon: item.icon || '',
         image_url: item.image_url || '',
+        recipe_json: item.recipe_json || '[]',
         is_active: true,
       });
       setFeedback(`Menu "${item.name}" berhasil diduplikat.`);
@@ -220,6 +312,10 @@ export function MenuManagerPanel() {
     } else if (section === 'toppings') {
       await deleteToppingItem(item.id);
       cloudDeleted = await deleteCloudRecord('toppings', item.id);
+    } else if (section === 'ingredients') {
+      await deleteIngredientItem(item.id);
+      cloudDeleted = await deleteCloudRecord('ingredients', item.id);
+      triggerSync(); // Sinkronkan pembersihan tautan resep pada menu/topping terkait
     } else {
       await deleteExpenseTemplateItem(item.id);
       cloudDeleted = await deleteCloudRecord('expense_templates', item.id);
@@ -241,13 +337,17 @@ export function MenuManagerPanel() {
         ? 'menus'
         : section === 'toppings'
           ? 'toppings'
-          : 'expense_templates';
+          : section === 'ingredients'
+            ? 'ingredients'
+            : 'expense_templates';
     const sectionLabel =
       section === 'menus'
         ? 'Menu'
         : section === 'toppings'
           ? 'Topping'
-          : 'Item Belanja';
+          : section === 'ingredients'
+            ? 'Bahan Stok'
+            : 'Item Belanja';
 
     try {
       setIsClearingAll(true);
@@ -274,6 +374,8 @@ export function MenuManagerPanel() {
       await upsertMenuItem({ ...item, is_active: nextActive });
     } else if (section === 'toppings') {
       await upsertToppingItem({ ...item, is_active: nextActive });
+    } else if (section === 'ingredients') {
+      await upsertIngredientItem({ ...item, is_active: nextActive });
     } else {
       await upsertExpenseTemplateItem({ ...item, is_active: nextActive });
     }
@@ -285,7 +387,9 @@ export function MenuManagerPanel() {
       ? menus
       : section === 'toppings'
         ? toppings
-        : templates;
+        : section === 'ingredients'
+          ? ingredients
+          : templates;
 
   const filteredList = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -303,12 +407,23 @@ export function MenuManagerPanel() {
       ? 'menus'
       : section === 'toppings'
         ? 'toppings'
-        : 'expense_templates';
+        : section === 'ingredients'
+          ? 'ingredients'
+          : 'expense_templates';
+
+  const sectionTitleLabel =
+    section === 'menus'
+      ? 'Menu'
+      : section === 'toppings'
+        ? 'Topping'
+        : section === 'ingredients'
+          ? 'Bahan Stok'
+          : 'Item Belanja';
 
   return (
     <div className="space-y-4">
-      {/* Sub-tab pilihan daftar yang dikelola */}
-      <div className="grid grid-cols-3 gap-1.5 rounded-2xl border border-stone-200 bg-white p-1.5 shadow-xs">
+      {/* Sub-tab pilihan daftar yang dikelola (4 tab rapi) */}
+      <div className="grid grid-cols-4 gap-1 rounded-2xl border border-stone-200 bg-white p-1.5 shadow-xs">
         {SECTION_TABS.map(({ id, label, Icon }) => {
           const active = section === id;
           return (
@@ -316,7 +431,7 @@ export function MenuManagerPanel() {
               key={id}
               type="button"
               onClick={() => switchSection(id)}
-              className={`flex min-h-[48px] items-center justify-center gap-1.5 rounded-xl px-2 text-xs font-extrabold transition active:scale-95 ${
+              className={`flex min-h-[48px] flex-col items-center justify-center gap-0.5 rounded-xl px-1 text-[11px] font-extrabold transition active:scale-95 ${
                 active
                   ? 'bg-[#9A3412] text-white shadow-xs'
                   : 'text-stone-600 hover:bg-stone-100'
@@ -349,19 +464,14 @@ export function MenuManagerPanel() {
         </div>
       )}
 
-      {/* Form Tambah / Edit (Lengkap dengan Foto & Ikon) */}
+      {/* Form Tambah / Edit */}
       <form
         onSubmit={handleSave}
         className="space-y-3 rounded-2xl border border-orange-200/80 bg-white p-4 shadow-xs"
       >
         <div className="flex items-center justify-between gap-2">
           <h3 className="text-sm font-extrabold text-stone-900">
-            {editingId ? 'Ubah Data' : 'Tambah Baru'}{' '}
-            {section === 'menus'
-              ? 'Menu'
-              : section === 'toppings'
-                ? 'Topping'
-                : 'Item Belanja'}
+            {editingId ? 'Ubah' : 'Tambah Baru'} {sectionTitleLabel}
           </h3>
           {editingId && (
             <button
@@ -374,27 +484,34 @@ export function MenuManagerPanel() {
           )}
         </div>
 
+        {section === 'ingredients' && (
+          <p className="rounded-xl border border-orange-200/80 bg-orange-50/70 px-3 py-2 text-[11px] leading-relaxed text-stone-700">
+            Buat bahan yang dipakai bersama oleh banyak menu (mis.{' '}
+            <strong>Mie</strong>, <strong>Bakso Kecil</strong>,{' '}
+            <strong>Ceker</strong>). Setelah itu hubungkan bahan tersebut di tab{' '}
+            <strong>Menu</strong> atau <strong>Topping</strong> agar stok
+            berkurang otomatis tiap terjual.
+          </p>
+        )}
+
         <div>
           <label
             htmlFor="mgr-name"
             className="block text-xs font-bold text-stone-700"
           >
-            Nama{' '}
-            {section === 'menus'
-              ? 'Menu'
-              : section === 'toppings'
-                ? 'Topping'
-                : 'Barang Belanja'}
+            Nama {sectionTitleLabel}
           </label>
           <input
             id="mgr-name"
             type="text"
             placeholder={
               section === 'menus'
-                ? 'Mis. Mie Ayam Jumbo'
+                ? 'Mis. Mie Ayam Biasa'
                 : section === 'toppings'
-                  ? 'Mis. Bakso Telur'
-                  : 'Mis. Daun Bawang'
+                  ? 'Mis. Ceker'
+                  : section === 'ingredients'
+                    ? 'Mis. Mie / Bakso Kecil / Ceker'
+                    : 'Mis. Daun Bawang'
             }
             value={nameInput}
             onChange={(e) => {
@@ -427,7 +544,7 @@ export function MenuManagerPanel() {
           </div>
         )}
 
-        {section !== 'templates' && (
+        {(section === 'menus' || section === 'toppings') && (
           <div>
             <label
               htmlFor="mgr-price"
@@ -458,8 +575,166 @@ export function MenuManagerPanel() {
           </div>
         )}
 
+        {/* Khusus Bahan Stok: Satuan, Stok Saat Ini, dan Batas Menipis */}
+        {section === 'ingredients' && (
+          <>
+            <div>
+              <label
+                htmlFor="mgr-unit"
+                className="block text-xs font-bold text-stone-700"
+              >
+                Satuan Bahan
+              </label>
+              <div className="mt-1 grid grid-cols-4 gap-1.5">
+                {UNIT_PRESETS.map((preset) => (
+                  <button
+                    key={preset}
+                    type="button"
+                    onClick={() => setUnitInput(preset)}
+                    className={`min-h-[40px] rounded-xl border text-xs font-bold ${
+                      unitInput === preset
+                        ? 'border-[#9A3412] bg-orange-100 text-[#9A3412]'
+                        : 'border-stone-200 bg-stone-50 text-stone-700'
+                    }`}
+                  >
+                    {preset}
+                  </button>
+                ))}
+              </div>
+              <input
+                id="mgr-unit"
+                type="text"
+                placeholder="Atau ketik satuan lain (mis. bungkus)"
+                value={unitInput}
+                onChange={(e) => setUnitInput(e.target.value)}
+                className="mt-1.5 min-h-[44px] w-full rounded-xl border border-stone-300 bg-stone-50 px-3 text-xs font-bold text-stone-900 outline-none focus:border-[#9A3412] focus:bg-white"
+              />
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              <div>
+                <label
+                  htmlFor="mgr-stock"
+                  className="block text-xs font-bold text-stone-700"
+                >
+                  Stok Saat Ini
+                </label>
+                <input
+                  id="mgr-stock"
+                  type="text"
+                  inputMode="numeric"
+                  placeholder="30"
+                  value={stockInput}
+                  onChange={(e) =>
+                    setStockInput(e.target.value.replace(/\D/g, ''))
+                  }
+                  className="mt-1 min-h-[48px] w-full rounded-xl border border-stone-300 bg-stone-50 px-3 text-base font-extrabold text-stone-900 outline-none focus:border-[#9A3412] focus:bg-white"
+                />
+              </div>
+              <div>
+                <label
+                  htmlFor="mgr-low-threshold"
+                  className="block text-xs font-bold text-stone-700"
+                >
+                  Peringatan Menipis (≤)
+                </label>
+                <input
+                  id="mgr-low-threshold"
+                  type="text"
+                  inputMode="numeric"
+                  placeholder="5"
+                  value={lowThresholdInput}
+                  onChange={(e) =>
+                    setLowThresholdInput(e.target.value.replace(/\D/g, ''))
+                  }
+                  className="mt-1 min-h-[48px] w-full rounded-xl border border-stone-300 bg-stone-50 px-3 text-base font-extrabold text-stone-900 outline-none focus:border-[#9A3412] focus:bg-white"
+                />
+              </div>
+            </div>
+          </>
+        )}
+
+        {/* Tautan Bahan Stok untuk Menu & Topping (Potong Stok Otomatis Saat Terjual) */}
+        {(section === 'menus' || section === 'toppings') && (
+          <div className="space-y-2 rounded-xl border border-stone-200 bg-stone-50/70 p-3">
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-xs font-bold text-stone-700">
+                Bahan Stok yang Dipakai (per 1{' '}
+                {section === 'menus' ? 'porsi' : 'topping'})
+              </p>
+              <span className="text-[10px] text-stone-500">Opsional</span>
+            </div>
+
+            {activeIngredients.length === 0 ? (
+              <div className="rounded-xl border border-dashed border-stone-300 bg-white p-2.5 text-[11px] leading-relaxed text-stone-600">
+                Belum ada daftar bahan stok. Tambah bahan dulu di tab{' '}
+                <button
+                  type="button"
+                  onClick={() => switchSection('ingredients')}
+                  className="font-extrabold text-[#9A3412] underline"
+                >
+                  Bahan
+                </button>{' '}
+                (mis. Mie, Bakso, Ceker) agar stok berkurang otomatis saat
+                terjual.
+              </div>
+            ) : (
+              <div className="space-y-1.5">
+                {activeIngredients.map((ing) => {
+                  const qtyUsed = Number(recipeQtyMap[ing.id]) || 0;
+                  return (
+                    <div
+                      key={ing.id}
+                      className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-2 ${
+                        qtyUsed > 0
+                          ? 'border-orange-300 bg-orange-50/80'
+                          : 'border-stone-200 bg-white'
+                      }`}
+                    >
+                      <div className="min-w-0">
+                        <p className="truncate text-xs font-extrabold text-stone-900">
+                          {ing.name}
+                        </p>
+                        <p className="text-[10px] text-stone-500">
+                          Sisa stok: {ing.current_stock} {ing.unit}
+                        </p>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        <button
+                          type="button"
+                          disabled={qtyUsed <= 0}
+                          onClick={() => updateRecipeIngredientQty(ing.id, -1)}
+                          aria-label={`Kurangi ${ing.name}`}
+                          className="flex h-9 w-9 items-center justify-center rounded-lg border border-stone-200 bg-stone-50 text-stone-700 disabled:opacity-35"
+                        >
+                          <Minus className="h-3.5 w-3.5" />
+                        </button>
+                        <span className="min-w-[44px] text-center text-xs font-extrabold text-stone-900">
+                          {qtyUsed > 0 ? `${qtyUsed} ${ing.unit}` : '0'}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => updateRecipeIngredientQty(ing.id, 1)}
+                          aria-label={`Tambah ${ing.name}`}
+                          className={`flex h-9 w-9 items-center justify-center rounded-lg ${
+                            qtyUsed > 0
+                              ? 'bg-[#9A3412] text-white'
+                              : 'bg-orange-100 text-[#9A3412]'
+                          }`}
+                        >
+                          <Plus className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+
         {/* Pilihan Ikon & Foto Thumbnail (untuk Menu & Template Belanja) */}
-        {section !== 'toppings' && (
+        {(section === 'menus' || section === 'templates') && (
           <div className="space-y-2 rounded-xl border border-stone-200 bg-stone-50/70 p-3">
             <p className="text-xs font-bold text-stone-700">
               Ikon atau Foto (Tampil di Layar{' '}
@@ -599,13 +874,7 @@ export function MenuManagerPanel() {
           <div className="rounded-2xl border border-dashed border-stone-300 bg-white/70 p-4 text-center text-xs text-stone-500">
             {searchQuery.trim()
               ? 'Tidak ada yang cocok dengan pencarian.'
-              : `Daftar ${
-                  section === 'menus'
-                    ? 'Menu'
-                    : section === 'toppings'
-                      ? 'Topping'
-                      : 'Belanja Bahan'
-                } masih kosong. Tambahkan item baru lewat form di atas.`}
+              : `Daftar ${sectionTitleLabel} masih kosong. Tambahkan item baru lewat form di atas.`}
           </div>
         )}
 
@@ -620,6 +889,26 @@ export function MenuManagerPanel() {
                 ? getTemplateIcon(item)
                 : '';
 
+          const linkedRecipeChips =
+            section === 'menus' || section === 'toppings'
+              ? parseRecipeJson(item.recipe_json)
+                  .map((entry) => {
+                    const ing = ingredientById[entry.ingredient_id];
+                    if (!ing) return null;
+                    return `${entry.qty} ${ing.name}`;
+                  })
+                  .filter(Boolean)
+              : [];
+
+          const ingStock = Number(item.current_stock) || 0;
+          const ingLowThreshold = Number(item.low_stock_threshold ?? 5);
+          const ingStatusClass =
+            ingStock <= 0
+              ? 'bg-rose-100 text-rose-800'
+              : ingStock <= ingLowThreshold
+                ? 'bg-amber-100 text-amber-900'
+                : 'bg-emerald-100 text-emerald-800';
+
           return (
             <div
               key={item.id}
@@ -631,7 +920,7 @@ export function MenuManagerPanel() {
             >
               <div className="flex items-center justify-between gap-2">
                 <div className="flex min-w-0 items-center gap-2.5">
-                  {section !== 'toppings' &&
+                  {(section === 'menus' || section === 'templates') &&
                     (item.image_url ? (
                       <img
                         src={item.image_url}
@@ -644,6 +933,12 @@ export function MenuManagerPanel() {
                       </span>
                     ))}
 
+                  {section === 'ingredients' && (
+                    <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-orange-50 text-[#9A3412]">
+                      <Boxes className="h-5 w-5" />
+                    </span>
+                  )}
+
                   <div className="min-w-0">
                     <p className="truncate text-sm font-extrabold text-stone-900">
                       {item.name}
@@ -654,9 +949,18 @@ export function MenuManagerPanel() {
                           {CATEGORY_LABELS[item.category] || item.category}
                         </span>
                       )}
-                      {section !== 'templates' && (
+                      {(section === 'menus' || section === 'toppings') && (
                         <span className="font-bold text-[#9A3412]">
                           {formatRupiah(item.price)}
+                        </span>
+                      )}
+                      {section === 'ingredients' && (
+                        <span
+                          className={`rounded-full px-2 py-0.5 text-[11px] font-extrabold ${ingStatusClass}`}
+                        >
+                          {ingStock <= 0
+                            ? `Habis (0 ${item.unit || 'pcs'})`
+                            : `Sisa ${ingStock} ${item.unit || 'pcs'}`}
                         </span>
                       )}
                       {!isActive && (
@@ -665,11 +969,39 @@ export function MenuManagerPanel() {
                         </span>
                       )}
                     </div>
+
+                    {linkedRecipeChips.length > 0 && (
+                      <div className="mt-1 flex flex-wrap gap-1">
+                        {linkedRecipeChips.map((chip) => (
+                          <span
+                            key={chip}
+                            className="rounded-md bg-stone-100 px-1.5 py-0.5 text-[10px] font-bold text-stone-700"
+                          >
+                            Pakai: {chip}
+                          </span>
+                        ))}
+                      </div>
+                    )}
                   </div>
                 </div>
 
                 {/* Aksi cepat: Aktif/Nonaktif & Edit */}
                 <div className="flex shrink-0 items-center gap-1">
+                  {section === 'ingredients' && (
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await setIngredientStock({
+                          ingredientId: item.id,
+                          currentStock: ingStock + 10,
+                        });
+                        triggerSync();
+                      }}
+                      className="min-h-[40px] rounded-xl border border-orange-200 bg-orange-50 px-2 text-[11px] font-extrabold text-[#9A3412] active:scale-95"
+                    >
+                      +10
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => handleToggleActive(item)}

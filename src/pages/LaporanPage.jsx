@@ -3,6 +3,7 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import {
   Ban,
   BarChart3,
+  Boxes,
   CheckCircle2,
   Clock,
   Cloud,
@@ -28,6 +29,7 @@ import { PhotoLightbox } from '../components/PhotoLightbox';
 import { ReceiptModal } from '../components/ReceiptModal';
 import { VoidTransactionSheet } from '../components/VoidTransactionSheet';
 import {
+  db,
   EXPENSE_SOURCES,
   getLocalDatabaseSummary,
   ORDER_TYPES,
@@ -71,6 +73,7 @@ export function LaporanPage() {
   const dbSummary = useLiveQuery(() => getLocalDatabaseSummary(), [], {
     menus: 0,
     toppings: 0,
+    ingredients: 0,
     expenseTemplates: 0,
     transactions: 0,
     expenses: 0,
@@ -101,6 +104,11 @@ export function LaporanPage() {
   );
 
   const localExpenses = useLiveQuery(() => getTodayExpenses(), [], []);
+  const localIngredients = useLiveQuery(
+    () => db.ingredients.orderBy('sort_order').toArray(),
+    [],
+    []
+  );
 
   const loadCloudData = async () => {
     setCloudState((prev) => ({ ...prev, loading: true, error: '' }));
@@ -144,10 +152,16 @@ export function LaporanPage() {
       : localTransactions;
   const activeExpenses =
     isCloudMode && cloudState.data ? cloudState.data.expenses : localExpenses;
+  const activeIngredients = (
+    isCloudMode && cloudState.data?.ingredients
+      ? cloudState.data.ingredients
+      : localIngredients
+  ).filter((ing) => ing.is_active !== false);
 
   const dataRows = [
     { label: 'Daftar Menu Utama', value: `${dbSummary.menus} menu` },
     { label: 'Pilihan Topping', value: `${dbSummary.toppings} topping` },
+    { label: 'Bahan Stok Harian', value: `${dbSummary.ingredients || 0} bahan` },
     {
       label: 'Template Belanja Pasar',
       value: `${dbSummary.expenseTemplates} barang`,
@@ -417,6 +431,52 @@ export function LaporanPage() {
               </div>
             </div>
           </section>
+
+          {/* Pantau Sisa Stok Bahan Harian (Tampil Lokal maupun Cloud!) */}
+          {activeIngredients.length > 0 && (
+            <section
+              aria-label="Pantau sisa stok bahan"
+              className="rounded-2xl border border-stone-200 bg-white p-4 shadow-xs"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5">
+                  <Boxes className="h-4 w-4 text-[#9A3412]" />
+                  <h3 className="text-sm font-extrabold text-stone-800">
+                    Sisa Stok Bahan ({activeIngredients.length})
+                  </h3>
+                </div>
+                <span className="text-[10px] font-bold text-stone-500">
+                  {isCloudMode ? 'Live Cloud' : 'Data HP Ini'}
+                </span>
+              </div>
+
+              <div className="mt-3 grid grid-cols-2 gap-2">
+                {activeIngredients.map((ing) => {
+                  const stock = Math.max(0, Number(ing.current_stock) || 0);
+                  const lowLimit = Number(ing.low_stock_threshold ?? 5);
+                  const isOut = stock <= 0;
+                  const isLow = stock > 0 && stock <= lowLimit;
+                  const cardTone = isOut
+                    ? 'border-rose-200 bg-rose-50/70 text-rose-900'
+                    : isLow
+                      ? 'border-amber-200 bg-amber-50/70 text-amber-950'
+                      : 'border-emerald-200 bg-emerald-50/60 text-emerald-950';
+
+                  return (
+                    <div
+                      key={ing.id}
+                      className={`rounded-xl border px-3 py-2.5 text-xs ${cardTone}`}
+                    >
+                      <p className="truncate font-bold">{ing.name}</p>
+                      <p className="mt-0.5 text-base font-extrabold">
+                        {isOut ? 'Habis' : `${stock} ${ing.unit || 'pcs'}`}
+                      </p>
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
+          )}
 
           {/* Daftar Riwayat Transaksi & Log Pembatalan (Void) */}
           <section

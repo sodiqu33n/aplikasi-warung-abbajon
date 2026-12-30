@@ -53,6 +53,218 @@ export function parseToppingsJson(toppingsJson) {
 }
 
 /**
+ * Mengurai kolom recipe_json (daftar bahan yang dipakai 1 porsi menu / 1 topping).
+ * Format: [{ ingredient_id: "<uuid>", qty: 1 }, ...]
+ */
+export function parseRecipeJson(recipeJson) {
+  let raw = [];
+  if (Array.isArray(recipeJson)) {
+    raw = recipeJson;
+  } else if (typeof recipeJson === 'string' && recipeJson.trim()) {
+    try {
+      const parsed = JSON.parse(recipeJson);
+      if (Array.isArray(parsed)) raw = parsed;
+    } catch {
+      raw = [];
+    }
+  }
+
+  return raw
+    .map((entry) => ({
+      ingredient_id: String(entry?.ingredient_id || '').trim(),
+      qty: Math.max(0, Math.round(Number(entry?.qty) || 0)),
+    }))
+    .filter((entry) => entry.ingredient_id && entry.qty > 0);
+}
+
+/**
+ * Menyerialisasi daftar bahan menjadi string JSON rapi untuk disimpan di Dexie.
+ */
+export function serializeRecipe(recipeEntries) {
+  return JSON.stringify(parseRecipeJson(recipeEntries));
+}
+
+/**
+ * Menghitung sisa porsi maksimal sebuah menu berdasarkan stok bahan bersama (ingredients),
+ * dengan fallback ke daily_stock lama jika menu tidak dihubungkan ke bahan.
+ */
+export function getMenuAvailability(menu, ingredientMap = {}) {
+  const recipe = parseRecipeJson(menu?.recipe_json);
+  const linkedEntries = recipe
+    .map((entry) => ({
+      ...entry,
+      ingredient: ingredientMap[entry.ingredient_id] || null,
+    }))
+    .filter(
+      (entry) => entry.ingredient && entry.ingredient.is_active !== false
+    );
+
+  if (linkedEntries.length > 0) {
+    let minPortions = Infinity;
+    let limitingIngredient = null;
+    let isLow = false;
+
+    for (const entry of linkedEntries) {
+      const stock = Math.max(0, Number(entry.ingredient.current_stock) || 0);
+      const possible = Math.floor(stock / entry.qty);
+      if (possible < minPortions) {
+        minPortions = possible;
+        limitingIngredient = entry.ingredient;
+      }
+      const threshold = Math.max(
+        0,
+        Number(entry.ingredient.low_stock_threshold ?? 5)
+      );
+      if (stock > 0 && stock <= threshold) {
+        isLow = true;
+      }
+    }
+
+    const availablePortions = Number.isFinite(minPortions) ? minPortions : 0;
+    return {
+      hasStockTracking: true,
+      mode: 'ingredient',
+      availablePortions,
+      isOut: availablePortions <= 0,
+      isLow: availablePortions > 0 && (isLow || availablePortions <= 5),
+      limitingIngredient,
+      linkedEntries,
+    };
+  }
+
+  if (typeof menu?.daily_stock === 'number') {
+    const stock = Math.max(0, menu.daily_stock);
+    return {
+      hasStockTracking: true,
+      mode: 'legacy',
+      availablePortions: stock,
+      isOut: stock <= 0,
+      isLow: stock > 0 && stock <= 5,
+      limitingIngredient: null,
+      linkedEntries: [],
+    };
+  }
+
+  return {
+    hasStockTracking: false,
+    mode: 'none',
+    availablePortions: null,
+    isOut: false,
+    isLow: false,
+    limitingIngredient: null,
+    linkedEntries: [],
+  };
+}
+
+/**
+ * Menghitung ketersediaan stok bahan untuk sebuah topping (opsional).
+ */
+export function getToppingAvailability(topping, ingredientMap = {}) {
+  const recipe = parseRecipeJson(topping?.recipe_json);
+  const linkedEntries = recipe
+    .map((entry) => ({
+      ...entry,
+      ingredient: ingredientMap[entry.ingredient_id] || null,
+    }))
+    .filter(
+      (entry) => entry.ingredient && entry.ingredient.is_active !== false
+    );
+
+  if (linkedEntries.length === 0) {
+    return {
+      hasStockTracking: false,
+      availableQty: null,
+      isOut: false,
+      isLow: false,
+      limitingIngredient: null,
+    };
+  }
+
+  let minQty = Infinity;
+  let limitingIngredient = null;
+  let isLow = false;
+
+  for (const entry of linkedEntries) {
+    const stock = Math.max(0, Number(entry.ingredient.current_stock) || 0);
+    const possible = Math.floor(stock / entry.qty);
+    if (possible < minQty) {
+      minQty = possible;
+      limitingIngredient = entry.ingredient;
+    }
+    const threshold = Math.max(
+      0,
+      Number(entry.ingredient.low_stock_threshold ?? 5)
+    );
+    if (stock > 0 && stock <= threshold) {
+      isLow = true;
+    }
+  }
+
+  const availableQty = Number.isFinite(minQty) ? minQty : 0;
+  return {
+    hasStockTracking: true,
+    availableQty,
+    isOut: availableQty <= 0,
+    isLow: availableQty > 0 && (isLow || availableQty <= 5),
+    limitingIngredient,
+  };
+}
+
+/**
+ * Menghitung total pemakaian tiap bahan (ingredient_id -> jumlah dipakai) dari daftar item transaksi.
+ * Dipakai identik saat transaksi baru (potong stok) maupun saat pembatalan/void (kembalikan stok).
+ */
+async function collectIngredientUsageForTxItems(itemRecords) {
+  const usageMap = new Map();
+  const legacyMenuQtyMap = new Map();
+
+  for (const item of itemRecords) {
+    const itemQty = Math.max(1, Math.round(Number(item.qty) || 1));
+
+    // 1. Pemakaian bahan dari Menu utama
+    if (item.menu_id) {
+      const menu = await db.menus.get(item.menu_id);
+      if (menu) {
+        const menuRecipe = parseRecipeJson(menu.recipe_json);
+        if (menuRecipe.length > 0) {
+          for (const entry of menuRecipe) {
+            const used = entry.qty * itemQty;
+            usageMap.set(
+              entry.ingredient_id,
+              (usageMap.get(entry.ingredient_id) || 0) + used
+            );
+          }
+        } else if (typeof menu.daily_stock === 'number') {
+          legacyMenuQtyMap.set(
+            menu.id,
+            (legacyMenuQtyMap.get(menu.id) || 0) + itemQty
+          );
+        }
+      }
+    }
+
+    // 2. Pemakaian bahan dari Topping tambahan (per porsi * jumlah porsi)
+    const toppings = parseToppingsJson(item.toppings_json);
+    for (const t of toppings) {
+      if (!t?.id) continue;
+      const toppingRecord = await db.toppings.get(t.id);
+      if (!toppingRecord) continue;
+      const toppingQty = Math.max(1, Math.round(Number(t.qty) || 1));
+      const toppingRecipe = parseRecipeJson(toppingRecord.recipe_json);
+      for (const entry of toppingRecipe) {
+        const used = entry.qty * toppingQty * itemQty;
+        usageMap.set(
+          entry.ingredient_id,
+          (usageMap.get(entry.ingredient_id) || 0) + used
+        );
+      }
+    }
+  }
+
+  return { usageMap, legacyMenuQtyMap };
+}
+
+/**
  * Menyimpan transaksi penjualan dan seluruh baris itemnya secara atomik ke Dexie.js.
  * Semua record memakai UUID v4 dan sync_status: 'pending'.
  */
@@ -117,22 +329,41 @@ export async function saveTransaction({
 
   await db.transaction(
     'rw',
-    [db.transactions, db.transaction_items, db.menus],
+    [
+      db.transactions,
+      db.transaction_items,
+      db.menus,
+      db.toppings,
+      db.ingredients,
+    ],
     async () => {
       await db.transactions.add(txRecord);
       await db.transaction_items.bulkAdd(itemRecords);
 
-      // Kurangi stok porsi harian otomatis bila menu menggunakan stok harian (daily_stock != null).
-      // Pertahankan sync_status lama agar HP Kasir tidak macet di status "Menunggu Sinkron"
-      // karena kebijakan keamanan melarang Kasir mengubah tabel master menus di cloud.
-      for (const item of itemRecords) {
-        if (!item.menu_id) continue;
-        const menu = await db.menus.get(item.menu_id);
+      const { usageMap, legacyMenuQtyMap } =
+        await collectIngredientUsageForTxItems(itemRecords);
+      const now = new Date().toISOString();
+
+      // 1. Potong stok bahan bersama (Mie, Bakso, Ceker, dll.) — tersinkron ke cloud untuk Pemilik & Kasir
+      for (const [ingredientId, usedQty] of usageMap.entries()) {
+        const ing = await db.ingredients.get(ingredientId);
+        if (!ing || ing.is_active === false) continue;
+        const nextStock = Math.max(0, (Number(ing.current_stock) || 0) - usedQty);
+        await db.ingredients.update(ing.id, {
+          current_stock: nextStock,
+          updated_at: now,
+          sync_status: SYNC_STATUS.PENDING,
+        });
+      }
+
+      // 2. Fallback stok porsi harian lama bila menu tidak memakai resep bahan
+      for (const [menuId, soldQty] of legacyMenuQtyMap.entries()) {
+        const menu = await db.menus.get(menuId);
         if (menu && typeof menu.daily_stock === 'number') {
-          const nextStock = Math.max(0, menu.daily_stock - item.qty);
+          const nextStock = Math.max(0, menu.daily_stock - soldQty);
           await db.menus.update(menu.id, {
             daily_stock: nextStock,
-            updated_at: new Date().toISOString(),
+            updated_at: now,
             sync_status: menu.sync_status || SYNC_STATUS.SYNCED,
           });
         }
@@ -434,27 +665,47 @@ export async function voidTransaction({ transactionId, reason }) {
 
   await db.transaction(
     'rw',
-    [db.transactions, db.transaction_items, db.menus],
+    [
+      db.transactions,
+      db.transaction_items,
+      db.menus,
+      db.toppings,
+      db.ingredients,
+    ],
     async () => {
+      const now = new Date().toISOString();
       await db.transactions.update(transactionId, {
         status: TRANSACTION_STATUS.VOIDED,
         void_reason: cleanReason,
-        updated_at: new Date().toISOString(),
+        updated_at: now,
         sync_status: SYNC_STATUS.PENDING,
       });
 
-      // Kembalikan stok porsi harian otomatis bila menu memakai daily_stock
       const items = await db.transaction_items
         .where('transaction_id')
         .equals(transactionId)
         .toArray();
-      for (const item of items) {
-        if (!item.menu_id) continue;
-        const menu = await db.menus.get(item.menu_id);
+      const { usageMap, legacyMenuQtyMap } =
+        await collectIngredientUsageForTxItems(items);
+
+      // 1. Kembalikan stok bahan bersama yang tadi terpakai transaksi ini
+      for (const [ingredientId, usedQty] of usageMap.entries()) {
+        const ing = await db.ingredients.get(ingredientId);
+        if (!ing) continue;
+        await db.ingredients.update(ing.id, {
+          current_stock: Math.max(0, Number(ing.current_stock) || 0) + usedQty,
+          updated_at: now,
+          sync_status: SYNC_STATUS.PENDING,
+        });
+      }
+
+      // 2. Fallback kembalikan daily_stock lama bila menu tidak memakai resep bahan
+      for (const [menuId, qty] of legacyMenuQtyMap.entries()) {
+        const menu = await db.menus.get(menuId);
         if (menu && typeof menu.daily_stock === 'number') {
           await db.menus.update(menu.id, {
-            daily_stock: menu.daily_stock + (Number(item.qty) || 0),
-            updated_at: new Date().toISOString(),
+            daily_stock: menu.daily_stock + qty,
+            updated_at: now,
             sync_status: menu.sync_status || SYNC_STATUS.SYNCED,
           });
         }
@@ -620,11 +871,13 @@ export async function upsertMenuItem({
   price,
   icon = '',
   image_url = '',
+  recipe_json = '[]',
   is_active = true,
 }) {
   const cleanName = String(name || '').trim();
   const cleanPrice = Math.max(0, Math.round(Number(price) || 0));
   if (!cleanName) throw new Error('Nama menu wajib diisi.');
+  const serializedRecipe = serializeRecipe(recipe_json);
 
   if (id) {
     await db.menus.update(id, {
@@ -633,6 +886,7 @@ export async function upsertMenuItem({
       price: cleanPrice,
       icon: String(icon || ''),
       image_url: String(image_url || ''),
+      recipe_json: serializedRecipe,
       is_active: Boolean(is_active),
       updated_at: new Date().toISOString(),
       sync_status: SYNC_STATUS.PENDING,
@@ -654,6 +908,7 @@ export async function upsertMenuItem({
     price: cleanPrice,
     icon: String(icon || ''),
     image_url: String(image_url || ''),
+    recipe_json: serializedRecipe,
     is_active: Boolean(is_active),
     sort_order: maxOrder + 1,
     sync_status: SYNC_STATUS.PENDING,
@@ -674,16 +929,19 @@ export async function upsertToppingItem({
   id,
   name,
   price,
+  recipe_json = '[]',
   is_active = true,
 }) {
   const cleanName = String(name || '').trim();
   const cleanPrice = Math.max(0, Math.round(Number(price) || 0));
   if (!cleanName) throw new Error('Nama topping wajib diisi.');
+  const serializedRecipe = serializeRecipe(recipe_json);
 
   if (id) {
     await db.toppings.update(id, {
       name: cleanName,
       price: cleanPrice,
+      recipe_json: serializedRecipe,
       is_active: Boolean(is_active),
       updated_at: new Date().toISOString(),
       sync_status: SYNC_STATUS.PENDING,
@@ -702,6 +960,7 @@ export async function upsertToppingItem({
   const record = createOperationalRecord({
     name: cleanName,
     price: cleanPrice,
+    recipe_json: serializedRecipe,
     is_active: Boolean(is_active),
     sort_order: maxOrder + 1,
     sync_status: SYNC_STATUS.PENDING,
@@ -713,6 +972,120 @@ export async function upsertToppingItem({
 export async function deleteToppingItem(id) {
   if (!id) return;
   await db.toppings.delete(id);
+}
+
+/**
+ * Tambah atau perbarui bahan stok harian (Mie, Bakso Kecil, Ceker, dll.) — khusus Pemilik.
+ */
+export async function upsertIngredientItem({
+  id,
+  name,
+  unit = 'pcs',
+  current_stock = 0,
+  low_stock_threshold = 5,
+  is_active = true,
+}) {
+  const cleanName = String(name || '').trim();
+  const cleanUnit = String(unit || '').trim() || 'pcs';
+  const cleanStock = Math.max(0, Math.round(Number(current_stock) || 0));
+  const cleanThreshold = Math.max(
+    0,
+    Math.round(Number(low_stock_threshold ?? 5) || 0)
+  );
+  if (!cleanName) throw new Error('Nama bahan wajib diisi (mis. Mie atau Bakso).');
+
+  if (id) {
+    await db.ingredients.update(id, {
+      name: cleanName,
+      unit: cleanUnit,
+      current_stock: cleanStock,
+      low_stock_threshold: cleanThreshold,
+      is_active: Boolean(is_active),
+      updated_at: new Date().toISOString(),
+      sync_status: SYNC_STATUS.PENDING,
+    });
+    return db.ingredients.get(id);
+  }
+
+  const all = await db.ingredients.toArray();
+  const duplicate = all.find(
+    (ing) =>
+      String(ing.name || '').trim().toLowerCase() === cleanName.toLowerCase()
+  );
+  if (duplicate) {
+    throw new Error(`Bahan "${cleanName}" sudah ada di daftar.`);
+  }
+
+  const maxOrder = all.reduce((m, r) => Math.max(m, Number(r.sort_order) || 0), 0);
+  const record = createOperationalRecord({
+    name: cleanName,
+    unit: cleanUnit,
+    current_stock: cleanStock,
+    low_stock_threshold: cleanThreshold,
+    is_active: Boolean(is_active),
+    sort_order: maxOrder + 1,
+    sync_status: SYNC_STATUS.PENDING,
+  });
+  await db.ingredients.add(record);
+  return record;
+}
+
+/**
+ * Menghapus bahan stok sekaligus membersihkan tautannya pada menu & topping.
+ */
+export async function deleteIngredientItem(id) {
+  if (!id) return;
+  const now = new Date().toISOString();
+
+  await db.transaction(
+    'rw',
+    [db.ingredients, db.menus, db.toppings],
+    async () => {
+      await db.ingredients.delete(id);
+
+      const allMenus = await db.menus.toArray();
+      for (const m of allMenus) {
+        const parsed = parseRecipeJson(m.recipe_json);
+        if (parsed.some((e) => e.ingredient_id === id)) {
+          await db.menus.update(m.id, {
+            recipe_json: serializeRecipe(
+              parsed.filter((e) => e.ingredient_id !== id)
+            ),
+            updated_at: now,
+            sync_status: SYNC_STATUS.PENDING,
+          });
+        }
+      }
+
+      const allToppings = await db.toppings.toArray();
+      for (const t of allToppings) {
+        const parsed = parseRecipeJson(t.recipe_json);
+        if (parsed.some((e) => e.ingredient_id === id)) {
+          await db.toppings.update(t.id, {
+            recipe_json: serializeRecipe(
+              parsed.filter((e) => e.ingredient_id !== id)
+            ),
+            updated_at: now,
+            sync_status: SYNC_STATUS.PENDING,
+          });
+        }
+      }
+    }
+  );
+}
+
+/**
+ * Mengatur jumlah stok bahan saat ini (dapat dilakukan Kasir maupun Pemilik, ikut sinkron ke cloud).
+ */
+export async function setIngredientStock({ ingredientId, currentStock }) {
+  if (!ingredientId) throw new Error('Bahan tidak ditemukan.');
+  const cleanStock = Math.max(0, Math.round(Number(currentStock) || 0));
+  await db.ingredients.update(ingredientId, {
+    current_stock: cleanStock,
+    updated_at: new Date().toISOString(),
+    sync_status: SYNC_STATUS.PENDING,
+  });
+  return db.ingredients.get(ingredientId);
 }
 
 /**
@@ -769,10 +1142,10 @@ export async function deleteExpenseTemplateItem(id) {
 }
 
 /**
- * Mengosongkan seluruh isi satu tabel master di Dexie lokal (menus / toppings / expense_templates).
+ * Mengosongkan seluruh isi satu tabel master di Dexie lokal (menus / toppings / ingredients / expense_templates).
  */
 export async function clearMasterTable(tableName) {
-  const allowed = ['menus', 'toppings', 'expense_templates'];
+  const allowed = ['menus', 'toppings', 'ingredients', 'expense_templates'];
   if (!allowed.includes(tableName)) return;
   await db.table(tableName).clear();
 }
