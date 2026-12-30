@@ -20,6 +20,7 @@ import {
   getTodaySummary,
   saveDailyClosing,
 } from '../db/operations';
+import { useSync } from '../hooks/useSync';
 import { formatJam, formatRupiah, formatTanggalHariIni } from '../utils/format';
 import {
   buildWhatsAppClosingReport,
@@ -57,6 +58,7 @@ function writeStoredOpeningCash(dateKey, digitsValue) {
 }
 
 export function TutupPage() {
+  const { triggerSync } = useSync();
   const todayDateKey = getLocalDateKey();
   const [openingInput, setOpeningInput] = useState(() =>
     readStoredOpeningCash(todayDateKey)
@@ -156,6 +158,7 @@ export function TutupPage() {
       setSuccessMsg(
         `Catatan Tutup Warung hari ini tersimpan! Status laci: ${savedStatus.label}.`
       );
+      triggerSync();
     } catch (error) {
       setErrorMsg(error?.message || 'Gagal menyimpan Tutup Warung.');
     } finally {

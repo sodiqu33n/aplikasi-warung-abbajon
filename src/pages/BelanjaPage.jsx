@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { db, EXPENSE_CATEGORIES, EXPENSE_SOURCES } from '../db/db';
 import { getTodayExpenses, saveExpense } from '../db/operations';
+import { useSync } from '../hooks/useSync';
 import { formatJam, formatRupiah } from '../utils/format';
 
 const CATEGORY_OPTIONS = [
@@ -56,6 +57,7 @@ const QUICK_EXPENSE_AMOUNTS = [
 ];
 
 export function BelanjaPage() {
+  const { triggerSync } = useSync();
   const [itemName, setItemName] = useState('');
   const [amountInput, setAmountInput] = useState('');
   const [category, setCategory] = useState(EXPENSE_CATEGORIES.BAHAN);
@@ -144,6 +146,7 @@ export function BelanjaPage() {
       setAmountInput('');
       setKasbonName('');
       setNotes('');
+      triggerSync();
     } catch (error) {
       setErrorMsg(error?.message || 'Gagal menyimpan catatan belanja.');
     } finally {

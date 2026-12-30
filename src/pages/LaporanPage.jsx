@@ -2,17 +2,22 @@ import { useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import {
   Ban,
+  BarChart3,
   CheckCircle2,
   Clock,
+  Cloud,
   Download,
   HardDrive,
   ReceiptText,
+  RefreshCw,
+  SlidersHorizontal,
   Smartphone,
   TrendingDown,
   TrendingUp,
   Wallet,
   X,
 } from 'lucide-react';
+import { MenuManagerPanel } from '../components/MenuManagerPanel';
 import { VoidTransactionSheet } from '../components/VoidTransactionSheet';
 import {
   getLocalDatabaseSummary,
@@ -26,6 +31,8 @@ import {
   voidTransaction,
 } from '../db/operations';
 import { usePwaInstall } from '../hooks/usePwaInstall';
+import { useSync } from '../hooks/useSync';
+import { fetchCloudDashboardToday, formatRelativeSyncTime } from '../lib/sync';
 import { formatJam, formatRupiah, formatTanggalHariIni } from '../utils/format';
 
 const PAYMENT_LABELS = {
@@ -36,6 +43,16 @@ const PAYMENT_LABELS = {
 
 export function LaporanPage() {
   const { canInstall, isInstalled, promptInstall } = usePwaInstall();
+  const { lastSyncedLabel, isSyncing, triggerSync } = useSync();
+
+  const [ownerSubTab, setOwnerSubTab] = useState('laporan'); // 'laporan' | 'kelola'
+  const [dataSource, setDataSource] = useState('local'); // 'local' | 'cloud'
+  const [cloudState, setCloudState] = useState({
+    loading: false,
+    error: '',
+    data: null,
+  });
+
   const [selectedTxToVoid, setSelectedTxToVoid] = useState(null);
   const [voidNotice, setVoidNotice] = useState('');
 
@@ -49,7 +66,7 @@ export function LaporanPage() {
     pendingSync: 0,
   });
 
-  const today = useLiveQuery(() => getTodaySummary(), [], {
+  const localToday = useLiveQuery(() => getTodaySummary(), [], {
     transactionCount: 0,
     voidedCount: 0,
     totalSales: 0,
@@ -62,18 +79,52 @@ export function LaporanPage() {
     netCash: 0,
   });
 
-  const todayTransactions = useLiveQuery(
+  const localTransactions = useLiveQuery(
     () => getTodayTransactionsWithItems(),
     [],
     []
   );
+
+  const loadCloudData = async () => {
+    setCloudState((prev) => ({ ...prev, loading: true, error: '' }));
+    const res = await fetchCloudDashboardToday();
+    if (!res.ok) {
+      setCloudState({
+        loading: false,
+        error: res.message || 'Gagal mengambil data dari cloud.',
+        data: null,
+      });
+      return;
+    }
+    setCloudState({
+      loading: false,
+      error: '',
+      data: res,
+    });
+  };
+
+  const handleSelectSource = (source) => {
+    setDataSource(source);
+    if (source === 'cloud') {
+      loadCloudData();
+    }
+  };
 
   const handleConfirmVoid = async ({ transactionId, reason }) => {
     await voidTransaction({ transactionId, reason });
     setVoidNotice(
       `Transaksi ditandai Batal (alasan: "${reason}"). Data tetap tersimpan sebagai catatan pembatalan.`
     );
+    triggerSync();
   };
+
+  const isCloudMode = dataSource === 'cloud';
+  const activeSummary =
+    isCloudMode && cloudState.data ? cloudState.data.summary : localToday;
+  const activeTransactions =
+    isCloudMode && cloudState.data
+      ? cloudState.data.transactions
+      : localTransactions;
 
   const dataRows = [
     { label: 'Daftar Menu Utama', value: `${dbSummary.menus} menu` },
@@ -89,332 +140,446 @@ export function LaporanPage() {
 
   return (
     <div className="space-y-4">
-      {/* Pemberitahuan pembatalan berhasil */}
-      {voidNotice && (
-        <div
-          role="status"
-          className="flex items-start justify-between gap-2 rounded-2xl border border-amber-300 bg-amber-50 p-3.5 text-amber-950 shadow-xs"
+      {/* Sub-Navigasi Khusus Pemilik: Laporan Cloud vs Kelola Menu/Harga */}
+      <div
+        role="tablist"
+        aria-label="Menu Pemilik"
+        className="grid grid-cols-2 gap-2 rounded-2xl border border-orange-200/80 bg-white p-1.5 shadow-xs"
+      >
+        <button
+          type="button"
+          role="tab"
+          aria-selected={ownerSubTab === 'laporan'}
+          onClick={() => setOwnerSubTab('laporan')}
+          className={`flex min-h-[48px] items-center justify-center gap-1.5 rounded-xl px-3 text-xs font-extrabold transition active:scale-95 ${
+            ownerSubTab === 'laporan'
+              ? 'bg-[#9A3412] text-white shadow-xs'
+              : 'text-stone-600 hover:bg-stone-100'
+          }`}
         >
-          <div className="flex items-start gap-2">
-            <Ban className="mt-0.5 h-5 w-5 shrink-0 text-rose-600" />
-            <p className="text-xs font-bold leading-relaxed">{voidNotice}</p>
-          </div>
-          <button
-            type="button"
-            onClick={() => setVoidNotice('')}
-            aria-label="Tutup pemberitahuan pembatalan"
-            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-amber-800 hover:bg-amber-100"
-          >
-            <X className="h-4 w-4" />
-          </button>
-        </div>
-      )}
+          <BarChart3 className="h-4 w-4 shrink-0" />
+          <span>Dashboard Laporan</span>
+        </button>
 
-      {/* Header Laporan & Ringkasan Harian */}
-      <section className="rounded-2xl border border-orange-200/80 bg-white p-4 shadow-xs">
-        <div className="flex items-start justify-between gap-2">
-          <div>
-            <h2 className="text-lg font-extrabold text-stone-900">
-              Laporan Harian
-            </h2>
-            <p className="mt-0.5 text-xs text-stone-600">
-              Ringkasan hari ini ({formatTanggalHariIni()}).
-            </p>
-          </div>
-          <span className="shrink-0 rounded-full bg-orange-100 px-2.5 py-0.5 text-[11px] font-bold text-[#9A3412]">
-            {today.transactionCount} aktif
-          </span>
-        </div>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={ownerSubTab === 'kelola'}
+          onClick={() => setOwnerSubTab('kelola')}
+          className={`flex min-h-[48px] items-center justify-center gap-1.5 rounded-xl px-3 text-xs font-extrabold transition active:scale-95 ${
+            ownerSubTab === 'kelola'
+              ? 'bg-[#9A3412] text-white shadow-xs'
+              : 'text-stone-600 hover:bg-stone-100'
+          }`}
+        >
+          <SlidersHorizontal className="h-4 w-4 shrink-0" />
+          <span>Kelola Menu &amp; Harga</span>
+        </button>
+      </div>
 
-        {/* Kartu Ringkasan: Total Omzet, Total Belanja, Estimasi Uang Bersih */}
-        <div className="mt-3.5 grid grid-cols-1 gap-2.5">
-          <div className="rounded-xl border border-emerald-200 bg-emerald-50/80 px-3.5 py-3">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2.5">
-                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-emerald-600 text-white">
-                  <TrendingUp className="h-5 w-5" />
-                </span>
-                <div>
-                  <p className="text-xs font-semibold text-emerald-950">
-                    Total Omzet Hari Ini
+      {ownerSubTab === 'kelola' ? (
+        <MenuManagerPanel />
+      ) : (
+        <>
+          {/* Pemberitahuan pembatalan berhasil */}
+          {voidNotice && (
+            <div
+              role="status"
+              className="flex items-start justify-between gap-2 rounded-2xl border border-amber-300 bg-amber-50 p-3.5 text-amber-950 shadow-xs"
+            >
+              <div className="flex items-start gap-2">
+                <Ban className="mt-0.5 h-5 w-5 shrink-0 text-rose-600" />
+                <p className="text-xs font-bold leading-relaxed">{voidNotice}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setVoidNotice('')}
+                aria-label="Tutup pemberitahuan pembatalan"
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-amber-800 hover:bg-amber-100"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+          )}
+
+          {/* Header Laporan & Pilihan Sumber Data (HP Ini vs Cloud) */}
+          <section className="rounded-2xl border border-orange-200/80 bg-white p-4 shadow-xs">
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <h2 className="text-lg font-extrabold text-stone-900">
+                  Dashboard Pemilik
+                </h2>
+                <p className="mt-0.5 text-xs text-stone-600">
+                  {formatTanggalHariIni()}
+                </p>
+                <p className="mt-0.5 text-[11px] font-medium text-stone-500">
+                  Terakhir update:{' '}
+                  <strong>
+                    {isCloudMode && cloudState.data?.fetchedAt
+                      ? formatRelativeSyncTime(cloudState.data.fetchedAt)
+                      : lastSyncedLabel}
+                  </strong>
+                </p>
+              </div>
+
+              <button
+                type="button"
+                onClick={() =>
+                  isCloudMode ? loadCloudData() : triggerSync()
+                }
+                disabled={isSyncing || cloudState.loading}
+                aria-label="Segarkan data laporan"
+                className="flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-xl border border-orange-200 bg-orange-50 px-3 text-xs font-extrabold text-[#9A3412] transition hover:bg-orange-100 active:scale-95 disabled:opacity-50"
+              >
+                <RefreshCw
+                  className={`h-3.5 w-3.5 ${
+                    isSyncing || cloudState.loading ? 'animate-spin' : ''
+                  }`}
+                />
+                <span>Segarkan</span>
+              </button>
+            </div>
+
+            {/* Switcher Data Lokal HP vs Pantau Cloud */}
+            <div className="mt-3 grid grid-cols-2 gap-1.5 rounded-xl bg-stone-100 p-1">
+              <button
+                type="button"
+                onClick={() => handleSelectSource('local')}
+                className={`flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg text-xs font-bold transition ${
+                  !isCloudMode
+                    ? 'bg-white text-stone-900 shadow-xs'
+                    : 'text-stone-600'
+                }`}
+              >
+                <HardDrive className="h-3.5 w-3.5" />
+                <span>Data HP Ini</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => handleSelectSource('cloud')}
+                className={`flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg text-xs font-bold transition ${
+                  isCloudMode
+                    ? 'bg-white text-[#9A3412] shadow-xs'
+                    : 'text-stone-600'
+                }`}
+              >
+                <Cloud className="h-3.5 w-3.5" />
+                <span>Pantau Cloud</span>
+              </button>
+            </div>
+
+            {/* Pesan jika mode Cloud belum terhubung */}
+            {isCloudMode && cloudState.error && (
+              <div className="mt-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs leading-relaxed text-amber-950">
+                {cloudState.error}
+              </div>
+            )}
+
+            {/* Kartu Ringkasan: Total Omzet, Total Belanja, Estimasi Uang Bersih */}
+            <div className="mt-3.5 grid grid-cols-1 gap-2.5">
+              <div className="rounded-xl border border-emerald-200 bg-emerald-50/80 px-3.5 py-3">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2.5">
+                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-emerald-600 text-white">
+                      <TrendingUp className="h-5 w-5" />
+                    </span>
+                    <div>
+                      <p className="text-xs font-semibold text-emerald-950">
+                        Total Omzet Hari Ini
+                      </p>
+                      <p className="text-[11px] text-emerald-800">
+                        {activeSummary.transactionCount} transaksi selesai
+                      </p>
+                    </div>
+                  </div>
+                  <p
+                    data-testid="laporan-total-omzet"
+                    className="shrink-0 text-base font-extrabold text-emerald-900"
+                  >
+                    {formatRupiah(activeSummary.totalSales)}
                   </p>
-                  <p className="text-[11px] text-emerald-800">
-                    Uang masuk transaksi selesai
+                </div>
+
+                <div className="mt-2.5 grid grid-cols-3 gap-1.5 border-t border-emerald-200/70 pt-2 text-[11px] text-emerald-950">
+                  <div>
+                    <p className="text-emerald-800">Tunai</p>
+                    <p className="font-extrabold">
+                      {formatRupiah(activeSummary.cashSales)}
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-emerald-800">QRIS</p>
+                    <p className="font-extrabold">
+                      {formatRupiah(activeSummary.qrisSales)}
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-emerald-800">Ojol</p>
+                    <p className="font-extrabold">
+                      {formatRupiah(activeSummary.ojolSales)}
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2.5">
+                <div className="rounded-xl border border-rose-200 bg-rose-50/80 p-3">
+                  <div className="flex items-center gap-1.5 text-rose-800">
+                    <TrendingDown className="h-4 w-4 shrink-0" />
+                    <span className="text-xs font-semibold">Total Belanja</span>
+                  </div>
+                  <p
+                    data-testid="laporan-total-belanja"
+                    className="mt-1.5 text-base font-extrabold text-rose-950"
+                  >
+                    {formatRupiah(activeSummary.totalExpenses)}
+                  </p>
+                  {activeSummary.priveExpenses > 0 && (
+                    <p className="mt-0.5 text-[10px] text-rose-700">
+                      Prive: {formatRupiah(activeSummary.priveExpenses)}
+                    </p>
+                  )}
+                </div>
+
+                <div className="rounded-xl border border-orange-200 bg-orange-50/80 p-3">
+                  <div className="flex items-center gap-1.5 text-[#9A3412]">
+                    <Wallet className="h-4 w-4 shrink-0" />
+                    <span className="text-xs font-semibold">
+                      Estimasi Uang Bersih
+                    </span>
+                  </div>
+                  <p
+                    data-testid="laporan-uang-bersih"
+                    className="mt-1.5 text-base font-extrabold text-stone-900"
+                  >
+                    {formatRupiah(activeSummary.netCash)}
+                  </p>
+                  <p className="mt-0.5 text-[10px] text-stone-500">
+                    Di luar Ambil Pribadi
                   </p>
                 </div>
               </div>
-              <p
-                data-testid="laporan-total-omzet"
-                className="shrink-0 text-base font-extrabold text-emerald-900"
-              >
-                {formatRupiah(today.totalSales)}
-              </p>
             </div>
+          </section>
 
-            <div className="mt-2.5 grid grid-cols-3 gap-1.5 border-t border-emerald-200/70 pt-2 text-[11px] text-emerald-950">
-              <div>
-                <p className="text-emerald-800">Tunai</p>
-                <p className="font-extrabold">{formatRupiah(today.cashSales)}</p>
+          {/* Daftar Riwayat Transaksi & Log Pembatalan (Void) */}
+          <section
+            aria-label="Riwayat transaksi hari ini"
+            className="space-y-2.5"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5">
+                <ReceiptText className="h-4 w-4 text-[#9A3412]" />
+                <h3 className="text-sm font-extrabold text-stone-800">
+                  Riwayat &amp; Log Pembatalan ({activeTransactions.length})
+                </h3>
               </div>
-              <div>
-                <p className="text-emerald-800">QRIS</p>
-                <p className="font-extrabold">{formatRupiah(today.qrisSales)}</p>
-              </div>
-              <div>
-                <p className="text-emerald-800">Ojol</p>
-                <p className="font-extrabold">{formatRupiah(today.ojolSales)}</p>
-              </div>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-2 gap-2.5">
-            <div className="rounded-xl border border-rose-200 bg-rose-50/80 p-3">
-              <div className="flex items-center gap-1.5 text-rose-800">
-                <TrendingDown className="h-4 w-4 shrink-0" />
-                <span className="text-xs font-semibold">Total Belanja</span>
-              </div>
-              <p
-                data-testid="laporan-total-belanja"
-                className="mt-1.5 text-base font-extrabold text-rose-950"
-              >
-                {formatRupiah(today.totalExpenses)}
-              </p>
-              {today.priveExpenses > 0 && (
-                <p className="mt-0.5 text-[10px] text-rose-700">
-                  Prive: {formatRupiah(today.priveExpenses)}
-                </p>
+              {activeSummary.voidedCount > 0 && (
+                <span className="rounded-full bg-rose-100 px-2.5 py-0.5 text-[11px] font-bold text-rose-800">
+                  {activeSummary.voidedCount} batal
+                </span>
               )}
             </div>
 
-            <div className="rounded-xl border border-orange-200 bg-orange-50/80 p-3">
-              <div className="flex items-center gap-1.5 text-[#9A3412]">
-                <Wallet className="h-4 w-4 shrink-0" />
-                <span className="text-xs font-semibold">
-                  Estimasi Uang Bersih
-                </span>
+            {activeTransactions.length === 0 ? (
+              <div className="rounded-2xl border border-dashed border-stone-300 bg-white/70 p-4 text-center text-xs text-stone-500">
+                Belum ada transaksi hari ini.
               </div>
-              <p
-                data-testid="laporan-uang-bersih"
-                className="mt-1.5 text-base font-extrabold text-stone-900"
-              >
-                {formatRupiah(today.netCash)}
-              </p>
-              <p className="mt-0.5 text-[10px] text-stone-500">
-                Di luar Ambil Pribadi
-              </p>
-            </div>
-          </div>
-        </div>
-      </section>
+            ) : (
+              <div className="space-y-2.5">
+                {activeTransactions.map((tx) => {
+                  const isVoided = tx.status === TRANSACTION_STATUS.VOIDED;
 
-      {/* Daftar Riwayat Transaksi Hari Ini + Fitur Batalkan Transaksi (Void) */}
-      <section aria-label="Riwayat transaksi hari ini" className="space-y-2.5">
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-1.5">
-            <ReceiptText className="h-4 w-4 text-[#9A3412]" />
-            <h3 className="text-sm font-extrabold text-stone-800">
-              Riwayat Transaksi Hari Ini ({todayTransactions.length})
-            </h3>
-          </div>
-          {today.voidedCount > 0 && (
-            <span className="rounded-full bg-rose-100 px-2.5 py-0.5 text-[11px] font-bold text-rose-800">
-              {today.voidedCount} batal
-            </span>
-          )}
-        </div>
-
-        {todayTransactions.length === 0 ? (
-          <div className="rounded-2xl border border-dashed border-stone-300 bg-white/70 p-4 text-center text-xs text-stone-500">
-            Belum ada transaksi hari ini. Transaksi dari Kasir akan muncul di
-            sini beserta tombol pembatalan jika diperlukan.
-          </div>
-        ) : (
-          <div className="space-y-2.5">
-            {todayTransactions.map((tx) => {
-              const isVoided = tx.status === TRANSACTION_STATUS.VOIDED;
-
-              return (
-                <article
-                  key={tx.id}
-                  className={`rounded-2xl border p-3.5 shadow-xs ${
-                    isVoided
-                      ? 'border-rose-200 bg-rose-50/40'
-                      : 'border-stone-200 bg-white'
-                  }`}
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="inline-flex items-center gap-1 rounded-full bg-stone-100 px-2 py-0.5 text-[11px] font-semibold text-stone-700">
-                        <Clock className="h-3 w-3" />
-                        {formatJam(tx.created_at)}
-                      </span>
-                      <span className="rounded-full bg-orange-100 px-2 py-0.5 text-[11px] font-bold text-[#9A3412]">
-                        {tx.order_type === ORDER_TYPES.TAKEAWAY
-                          ? 'Bungkus'
-                          : 'Makan di Tempat'}
-                      </span>
-                      <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-bold text-emerald-800">
-                        {PAYMENT_LABELS[tx.payment_method] || tx.payment_method}
-                      </span>
-                      {isVoided && (
-                        <span className="rounded-full bg-rose-600 px-2 py-0.5 text-[11px] font-extrabold text-white">
-                          Dibatalkan
-                        </span>
-                      )}
-                    </div>
-
-                    <p
-                      className={`shrink-0 text-sm font-extrabold ${
+                  return (
+                    <article
+                      key={tx.id}
+                      className={`rounded-2xl border p-3.5 shadow-xs ${
                         isVoided
-                          ? 'text-stone-400 line-through'
-                          : 'text-stone-900'
+                          ? 'border-rose-200 bg-rose-50/40'
+                          : 'border-stone-200 bg-white'
                       }`}
                     >
-                      {formatRupiah(tx.total_amount)}
-                    </p>
-                  </div>
-
-                  <ul
-                    className={`mt-2 space-y-1 text-xs ${
-                      isVoided ? 'text-stone-400 line-through' : 'text-stone-700'
-                    }`}
-                  >
-                    {tx.items.map((item) => (
-                      <li
-                        key={item.id}
-                        className="flex items-start justify-between gap-2"
-                      >
-                        <span>
-                          <strong>{item.qty}×</strong> {item.menu_name}
-                          {item.toppings.length > 0 && (
-                            <span className="opacity-80">
-                              {' '}
-                              (+{' '}
-                              {item.toppings
-                                .map((t) =>
-                                  t.qty > 1 ? `${t.name} ×${t.qty}` : t.name
-                                )
-                                .join(', ')}
-                              )
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="inline-flex items-center gap-1 rounded-full bg-stone-100 px-2 py-0.5 text-[11px] font-semibold text-stone-700">
+                            <Clock className="h-3 w-3" />
+                            {formatJam(tx.created_at)}
+                          </span>
+                          <span className="rounded-full bg-orange-100 px-2 py-0.5 text-[11px] font-bold text-[#9A3412]">
+                            {tx.order_type === ORDER_TYPES.TAKEAWAY
+                              ? 'Bungkus'
+                              : 'Makan di Tempat'}
+                          </span>
+                          <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-bold text-emerald-800">
+                            {PAYMENT_LABELS[tx.payment_method] ||
+                              tx.payment_method}
+                          </span>
+                          {isVoided && (
+                            <span className="rounded-full bg-rose-600 px-2 py-0.5 text-[11px] font-extrabold text-white">
+                              Dibatalkan
                             </span>
                           )}
-                        </span>
-                        <span className="shrink-0 font-semibold">
-                          {formatRupiah(item.subtotal)}
-                        </span>
-                      </li>
-                    ))}
-                  </ul>
+                        </div>
 
-                  {tx.payment_method === PAYMENT_METHODS.CASH && !isVoided && (
-                    <p className="mt-2 border-t border-stone-100 pt-1.5 text-[11px] text-stone-500">
-                      Bayar {formatRupiah(tx.cash_received)} • Kembalian{' '}
-                      <strong className="text-emerald-700">
-                        {formatRupiah(tx.change_amount)}
-                      </strong>
-                    </p>
-                  )}
+                        <p
+                          className={`shrink-0 text-sm font-extrabold ${
+                            isVoided
+                              ? 'text-stone-400 line-through'
+                              : 'text-stone-900'
+                          }`}
+                        >
+                          {formatRupiah(tx.total_amount)}
+                        </p>
+                      </div>
 
-                  {isVoided ? (
-                    <div className="mt-2.5 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-900">
-                      <strong>Alasan batal:</strong> {tx.void_reason || '-'}
-                    </div>
-                  ) : (
-                    <div className="mt-2.5 border-t border-stone-100 pt-2.5">
-                      <button
-                        type="button"
-                        onClick={() => setSelectedTxToVoid(tx)}
-                        className="flex min-h-[48px] w-full items-center justify-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50/70 px-3 text-xs font-extrabold text-rose-700 transition hover:bg-rose-100 active:scale-[0.98]"
+                      <ul
+                        className={`mt-2 space-y-1 text-xs ${
+                          isVoided
+                            ? 'text-stone-400 line-through'
+                            : 'text-stone-700'
+                        }`}
                       >
-                        <Ban className="h-4 w-4" />
-                        <span>Batalkan Transaksi (Void)</span>
-                      </button>
-                    </div>
-                  )}
-                </article>
-              );
-            })}
-          </div>
-        )}
-      </section>
+                        {tx.items.map((item) => (
+                          <li
+                            key={item.id}
+                            className="flex items-start justify-between gap-2"
+                          >
+                            <span>
+                              <strong>{item.qty}×</strong> {item.menu_name}
+                              {item.toppings.length > 0 && (
+                                <span className="opacity-80">
+                                  {' '}
+                                  (+{' '}
+                                  {item.toppings
+                                    .map((t) =>
+                                      t.qty > 1 ? `${t.name} ×${t.qty}` : t.name
+                                    )
+                                    .join(', ')}
+                                  )
+                                </span>
+                              )}
+                            </span>
+                            <span className="shrink-0 font-semibold">
+                              {formatRupiah(item.subtotal)}
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
 
-      {/* Status Penyimpanan Lokal di HP */}
-      <section
-        aria-label="Data tersimpan di HP"
-        className="rounded-2xl border border-stone-200 bg-white p-4 shadow-xs"
-      >
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex min-w-0 items-center gap-2">
-            <HardDrive className="h-5 w-5 shrink-0 text-[#9A3412]" />
-            <h3 className="whitespace-nowrap text-sm font-bold text-stone-900">
-              Data di HP
-            </h3>
-          </div>
-          <span className="shrink-0 whitespace-nowrap rounded-full bg-amber-100 px-2.5 py-1 text-[11px] font-bold text-amber-900">
-            {dbSummary.pendingSync} belum kirim
-          </span>
-        </div>
+                      {tx.payment_method === PAYMENT_METHODS.CASH &&
+                        !isVoided && (
+                          <p className="mt-2 border-t border-stone-100 pt-1.5 text-[11px] text-stone-500">
+                            Bayar {formatRupiah(tx.cash_received)} • Kembalian{' '}
+                            <strong className="text-emerald-700">
+                              {formatRupiah(tx.change_amount)}
+                            </strong>
+                          </p>
+                        )}
 
-        <dl className="mt-3 divide-y divide-stone-100 text-sm">
-          {dataRows.map((row) => (
-            <div
-              key={row.label}
-              className="flex items-center justify-between py-2"
-            >
-              <dt className="text-stone-600">{row.label}</dt>
-              <dd className="font-bold text-stone-900">{row.value}</dd>
-            </div>
-          ))}
-        </dl>
-      </section>
-
-      {/* Status Pemasangan di Layar Utama HP */}
-      <section className="rounded-2xl border border-stone-200 bg-white p-4 shadow-xs">
-        <div className="flex items-start gap-3">
-          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-orange-100 text-[#9A3412]">
-            <Smartphone className="h-5 w-5" />
-          </span>
-          <div className="min-w-0 flex-1">
-            <h3 className="text-sm font-bold text-stone-900">
-              Aplikasi di Layar Utama HP
-            </h3>
-            {isInstalled ? (
-              <p className="mt-1 flex items-center gap-1.5 text-xs font-semibold text-emerald-700">
-                <CheckCircle2 className="h-4 w-4 shrink-0" />
-                Sudah terpasang dan siap dipakai tanpa sinyal.
-              </p>
-            ) : canInstall ? (
-              <>
-                <p className="mt-0.5 text-xs text-stone-600">
-                  Pasang di layar utama agar bisa dibuka cepat seperti aplikasi
-                  biasa dan tetap lancar saat offline.
-                </p>
-                <button
-                  type="button"
-                  onClick={promptInstall}
-                  className="mt-3 flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-[#9A3412] px-4 text-sm font-bold text-white shadow-xs transition hover:bg-orange-900 active:scale-[0.98]"
-                >
-                  <Download className="h-4 w-4" />
-                  Pasang di Layar Utama HP
-                </button>
-              </>
-            ) : (
-              <p className="mt-0.5 text-xs leading-relaxed text-stone-600">
-                Buka menu browser HP lalu pilih{' '}
-                <strong>Tambahkan ke Layar Utama</strong> agar aplikasi selalu
-                siap dipakai walau tanpa sinyal.
-              </p>
+                      {isVoided ? (
+                        <div className="mt-2.5 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-900">
+                          <strong>Alasan batal:</strong> {tx.void_reason || '-'}
+                        </div>
+                      ) : (
+                        !isCloudMode && (
+                          <div className="mt-2.5 border-t border-stone-100 pt-2.5">
+                            <button
+                              type="button"
+                              onClick={() => setSelectedTxToVoid(tx)}
+                              className="flex min-h-[48px] w-full items-center justify-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50/70 px-3 text-xs font-extrabold text-rose-700 transition hover:bg-rose-100 active:scale-[0.98]"
+                            >
+                              <Ban className="h-4 w-4" />
+                              <span>Batalkan Transaksi (Void)</span>
+                            </button>
+                          </div>
+                        )
+                      )}
+                    </article>
+                  );
+                })}
+              </div>
             )}
-          </div>
-        </div>
-      </section>
+          </section>
 
-      {/* Bottom Sheet Alasan Pembatalan Transaksi */}
-      <VoidTransactionSheet
-        transaction={selectedTxToVoid}
-        onClose={() => setSelectedTxToVoid(null)}
-        onConfirmVoid={handleConfirmVoid}
-      />
+          {/* Status Penyimpanan Lokal di HP */}
+          <section
+            aria-label="Data tersimpan di HP"
+            className="rounded-2xl border border-stone-200 bg-white p-4 shadow-xs"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex min-w-0 items-center gap-2">
+                <HardDrive className="h-5 w-5 shrink-0 text-[#9A3412]" />
+                <h3 className="whitespace-nowrap text-sm font-bold text-stone-900">
+                  Data di HP
+                </h3>
+              </div>
+              <span className="shrink-0 whitespace-nowrap rounded-full bg-amber-100 px-2.5 py-1 text-[11px] font-bold text-amber-900">
+                {dbSummary.pendingSync} belum kirim
+              </span>
+            </div>
+
+            <dl className="mt-3 divide-y divide-stone-100 text-sm">
+              {dataRows.map((row) => (
+                <div
+                  key={row.label}
+                  className="flex items-center justify-between py-2"
+                >
+                  <dt className="text-stone-600">{row.label}</dt>
+                  <dd className="font-bold text-stone-900">{row.value}</dd>
+                </div>
+              ))}
+            </dl>
+          </section>
+
+          {/* Status Pemasangan di Layar Utama HP */}
+          <section className="rounded-2xl border border-stone-200 bg-white p-4 shadow-xs">
+            <div className="flex items-start gap-3">
+              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-orange-100 text-[#9A3412]">
+                <Smartphone className="h-5 w-5" />
+              </span>
+              <div className="min-w-0 flex-1">
+                <h3 className="text-sm font-bold text-stone-900">
+                  Aplikasi di Layar Utama HP
+                </h3>
+                {isInstalled ? (
+                  <p className="mt-1 flex items-center gap-1.5 text-xs font-semibold text-emerald-700">
+                    <CheckCircle2 className="h-4 w-4 shrink-0" />
+                    Sudah terpasang dan siap dipakai tanpa sinyal.
+                  </p>
+                ) : canInstall ? (
+                  <>
+                    <p className="mt-0.5 text-xs text-stone-600">
+                      Pasang di layar utama agar bisa dibuka cepat seperti
+                      aplikasi biasa dan tetap lancar saat offline.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={promptInstall}
+                      className="mt-3 flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-[#9A3412] px-4 text-sm font-bold text-white shadow-xs transition hover:bg-orange-900 active:scale-[0.98]"
+                    >
+                      <Download className="h-4 w-4" />
+                      Pasang di Layar Utama HP
+                    </button>
+                  </>
+                ) : (
+                  <p className="mt-0.5 text-xs leading-relaxed text-stone-600">
+                    Buka menu browser HP lalu pilih{' '}
+                    <strong>Tambahkan ke Layar Utama</strong> agar aplikasi
+                    selalu siap dipakai walau tanpa sinyal.
+                  </p>
+                )}
+              </div>
+            </div>
+          </section>
+
+          {/* Bottom Sheet Alasan Pembatalan Transaksi */}
+          <VoidTransactionSheet
+            transaction={selectedTxToVoid}
+            onClose={() => setSelectedTxToVoid(null)}
+            onConfirmVoid={handleConfirmVoid}
+          />
+        </>
+      )}
     </div>
   );
 }

@@ -412,3 +412,113 @@ export async function getRecentDailyClosings(limit = 7) {
     .sort((a, b) => String(b.date).localeCompare(String(a.date)))
     .slice(0, limit);
 }
+
+/**
+ * Tambah atau perbarui daftar menu (khusus Pemilik).
+ */
+export async function upsertMenuItem({
+  id,
+  name,
+  category,
+  price,
+  is_active = true,
+}) {
+  const cleanName = String(name || '').trim();
+  const cleanPrice = Math.max(0, Math.round(Number(price) || 0));
+  if (!cleanName) throw new Error('Nama menu wajib diisi.');
+
+  if (id) {
+    await db.menus.update(id, {
+      name: cleanName,
+      category,
+      price: cleanPrice,
+      is_active: Boolean(is_active),
+      updated_at: new Date().toISOString(),
+      sync_status: SYNC_STATUS.PENDING,
+    });
+    return db.menus.get(id);
+  }
+
+  const count = await db.menus.count();
+  const record = createOperationalRecord({
+    name: cleanName,
+    category,
+    price: cleanPrice,
+    is_active: Boolean(is_active),
+    sort_order: count + 1,
+    sync_status: SYNC_STATUS.PENDING,
+  });
+  await db.menus.add(record);
+  return record;
+}
+
+/**
+ * Tambah atau perbarui topping (khusus Pemilik).
+ */
+export async function upsertToppingItem({
+  id,
+  name,
+  price,
+  is_active = true,
+}) {
+  const cleanName = String(name || '').trim();
+  const cleanPrice = Math.max(0, Math.round(Number(price) || 0));
+  if (!cleanName) throw new Error('Nama topping wajib diisi.');
+
+  if (id) {
+    await db.toppings.update(id, {
+      name: cleanName,
+      price: cleanPrice,
+      is_active: Boolean(is_active),
+      updated_at: new Date().toISOString(),
+      sync_status: SYNC_STATUS.PENDING,
+    });
+    return db.toppings.get(id);
+  }
+
+  const count = await db.toppings.count();
+  const record = createOperationalRecord({
+    name: cleanName,
+    price: cleanPrice,
+    is_active: Boolean(is_active),
+    sort_order: count + 1,
+    sync_status: SYNC_STATUS.PENDING,
+  });
+  await db.toppings.add(record);
+  return record;
+}
+
+/**
+ * Tambah atau perbarui template belanja pasar (khusus Pemilik).
+ */
+export async function upsertExpenseTemplateItem({
+  id,
+  name,
+  default_category = EXPENSE_CATEGORIES.BAHAN,
+  is_active = true,
+}) {
+  const cleanName = String(name || '').trim();
+  if (!cleanName) throw new Error('Nama item belanja wajib diisi.');
+
+  if (id) {
+    await db.expense_templates.update(id, {
+      name: cleanName,
+      default_category,
+      is_active: Boolean(is_active),
+      updated_at: new Date().toISOString(),
+      sync_status: SYNC_STATUS.PENDING,
+    });
+    return db.expense_templates.get(id);
+  }
+
+  const count = await db.expense_templates.count();
+  const record = createOperationalRecord({
+    name: cleanName,
+    default_category,
+    is_active: Boolean(is_active),
+    sort_order: count + 1,
+    sync_status: SYNC_STATUS.PENDING,
+  });
+  await db.expense_templates.add(record);
+  return record;
+}

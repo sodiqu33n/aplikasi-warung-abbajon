@@ -1,9 +1,12 @@
+import { useAuth } from '../contexts/AuthContext';
 import { formatTanggalHariIni } from '../utils/format';
 import { BottomNav } from './BottomNav';
 import { ConnectionStatusBadge } from './ConnectionStatusBadge';
 
 export function MobileShell({ activeTab, onSelectTab, children }) {
+  const { isOwner } = useAuth();
   const tanggalHariIni = formatTanggalHariIni();
+  const roleLabel = isOwner ? 'Pemilik' : 'Kasir';
 
   return (
     <div className="min-h-dvh w-full bg-[#ebe6df]">
@@ -22,7 +25,7 @@ export function MobileShell({ activeTab, onSelectTab, children }) {
                   Warung Abbajon
                 </h1>
                 <p className="truncate text-[11px] font-medium text-orange-100/90">
-                  {tanggalHariIni}
+                  {roleLabel} • {tanggalHariIni}
                 </p>
               </div>
             </div>
@@ -34,8 +37,12 @@ export function MobileShell({ activeTab, onSelectTab, children }) {
         {/* Konten utama */}
         <main className="flex-1 px-4 pb-24 pt-4">{children}</main>
 
-        {/* Navigasi bawah 4 tab */}
-        <BottomNav activeTab={activeTab} onSelectTab={onSelectTab} />
+        {/* Navigasi bawah sesuai peran (Kasir: 3 tab, Pemilik: 4 tab) */}
+        <BottomNav
+          activeTab={activeTab}
+          onSelectTab={onSelectTab}
+          isOwner={isOwner}
+        />
       </div>
     </div>
   );

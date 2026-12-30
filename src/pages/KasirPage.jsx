@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import {
+  Ban,
   CheckCircle2,
   Clock,
   Coffee,
@@ -13,6 +14,8 @@ import {
 import { CartFloatingBar } from '../components/CartFloatingBar';
 import { MenuModifierSheet } from '../components/MenuModifierSheet';
 import { PaymentSheet } from '../components/PaymentSheet';
+import { VoidTransactionSheet } from '../components/VoidTransactionSheet';
+import { useAuth } from '../contexts/AuthContext';
 import {
   db,
   MENU_CATEGORIES,
@@ -24,7 +27,9 @@ import {
   getTodayTransactionsWithItems,
   saveTransaction,
   TAKEAWAY_FEE_AMOUNT,
+  voidTransaction,
 } from '../db/operations';
+import { useSync } from '../hooks/useSync';
 import { formatJam, formatRupiah } from '../utils/format';
 
 const CATEGORY_META = {
@@ -73,6 +78,8 @@ function buildCartKey(menuId, toppings) {
 }
 
 export function KasirPage() {
+  const { user } = useAuth();
+  const { triggerSync } = useSync();
   const [selectedCategory, setSelectedCategory] = useState('semua');
   const [orderType, setOrderType] = useState(ORDER_TYPES.DINE_IN);
   const [includeTakeawayFee, setIncludeTakeawayFee] = useState(false);
@@ -80,6 +87,7 @@ export function KasirPage() {
   const [activeMenu, setActiveMenu] = useState(null);
   const [isPaymentOpen, setIsPaymentOpen] = useState(false);
   const [successNotice, setSuccessNotice] = useState(null);
+  const [txToVoid, setTxToVoid] = useState(null);
 
   const menus = useLiveQuery(
     () => db.menus.orderBy('sort_order').toArray(),
@@ -213,6 +221,7 @@ export function KasirPage() {
       paymentMethod,
       cashReceived,
       items: cartItems,
+      cashierId: user?.id || 'kasir_lokal',
     });
 
     setCartItems([]);
@@ -226,6 +235,14 @@ export function KasirPage() {
       cashReceived: transaction.cash_received,
       changeAmount: transaction.change_amount,
     });
+
+    // Kirim latar belakang ke cloud bila online & terhubung Supabase
+    triggerSync();
+  };
+
+  const handleConfirmVoid = async ({ transactionId, reason }) => {
+    await voidTransaction({ transactionId, reason });
+    triggerSync();
   };
 
   return (
@@ -518,14 +535,28 @@ export function KasirPage() {
                       Alasan batal: <strong>{tx.void_reason || '-'}</strong>
                     </p>
                   ) : (
-                    tx.payment_method === PAYMENT_METHODS.CASH && (
-                      <p className="mt-2 border-t border-stone-100 pt-1.5 text-[11px] text-stone-500">
-                        Bayar {formatRupiah(tx.cash_received)} • Kembalian{' '}
-                        <strong className="text-emerald-700">
-                          {formatRupiah(tx.change_amount)}
-                        </strong>
+                    <div className="mt-2 flex items-center justify-between gap-2 border-t border-stone-100 pt-2">
+                      <p className="text-[11px] text-stone-500">
+                        {tx.payment_method === PAYMENT_METHODS.CASH ? (
+                          <>
+                            Bayar {formatRupiah(tx.cash_received)} • Kembalian{' '}
+                            <strong className="text-emerald-700">
+                              {formatRupiah(tx.change_amount)}
+                            </strong>
+                          </>
+                        ) : (
+                          <span>Pembayaran non-tunai</span>
+                        )}
                       </p>
-                    )
+                      <button
+                        type="button"
+                        onClick={() => setTxToVoid(tx)}
+                        className="inline-flex min-h-[40px] shrink-0 items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2.5 text-[11px] font-bold text-rose-700 hover:bg-rose-100 active:scale-95"
+                      >
+                        <Ban className="h-3.5 w-3.5" />
+                        <span>Batalkan</span>
+                      </button>
+                    </div>
                   )}
                 </article>
               );
@@ -562,6 +593,13 @@ export function KasirPage() {
         onRemoveItem={handleRemoveItem}
         onClose={() => setIsPaymentOpen(false)}
         onConfirmPayment={handleConfirmPayment}
+      />
+
+      {/* Bottom Sheet Pembatalan Transaksi (Kasir hanya bisa batal dengan alasan) */}
+      <VoidTransactionSheet
+        transaction={txToVoid}
+        onClose={() => setTxToVoid(null)}
+        onConfirmVoid={handleConfirmVoid}
       />
     </div>
   );
