@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { db, EXPENSE_CATEGORIES, MENU_CATEGORIES } from '../db/db';
 import {
+  clearMasterTable,
   deleteExpenseTemplateItem,
   deleteMenuItem,
   deleteToppingItem,
@@ -26,7 +27,7 @@ import {
   upsertToppingItem,
 } from '../db/operations';
 import { useSync } from '../hooks/useSync';
-import { deleteCloudRecord } from '../lib/sync';
+import { clearCloudTable, deleteCloudRecord } from '../lib/sync';
 import { formatRupiah } from '../utils/format';
 import {
   getMenuIcon,
@@ -61,6 +62,8 @@ export function MenuManagerPanel() {
   const [isActiveInput, setIsActiveInput] = useState(true);
   const [isCompressing, setIsCompressing] = useState(false);
   const [deleteConfirmId, setDeleteConfirmId] = useState(null);
+  const [clearAllConfirm, setClearAllConfirm] = useState(false);
+  const [isClearingAll, setIsClearingAll] = useState(false);
   const [feedback, setFeedback] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
   const [isSaving, setIsSaving] = useState(false);
@@ -96,6 +99,7 @@ export function MenuManagerPanel() {
     setSection(nextSection);
     setSearchQuery('');
     setDeleteConfirmId(null);
+    setClearAllConfirm(false);
     resetForm();
     setFeedback('');
   };
@@ -191,16 +195,20 @@ export function MenuManagerPanel() {
 
   const handleDuplicateMenu = async (item) => {
     setErrorMsg('');
-    await upsertMenuItem({
-      name: `${item.name} (Salinan)`,
-      category: item.category,
-      price: item.price,
-      icon: item.icon || '',
-      image_url: item.image_url || '',
-      is_active: true,
-    });
-    setFeedback(`Menu "${item.name}" berhasil diduplikat.`);
-    triggerSync();
+    try {
+      await upsertMenuItem({
+        name: `${item.name} (Salinan)`,
+        category: item.category,
+        price: item.price,
+        icon: item.icon || '',
+        image_url: item.image_url || '',
+        is_active: true,
+      });
+      setFeedback(`Menu "${item.name}" berhasil diduplikat.`);
+      triggerSync();
+    } catch (error) {
+      setErrorMsg(error?.message || 'Gagal menduplikat menu.');
+    }
   };
 
   const handleDeleteItem = async (item) => {
@@ -223,6 +231,41 @@ export function MenuManagerPanel() {
         ? `"${item.name}" berhasil dihapus.`
         : `"${item.name}" dihapus di HP ini (akan otomatis terhapus di cloud saat online).`
     );
+  };
+
+  const handleClearAllSection = async () => {
+    setErrorMsg('');
+    setFeedback('');
+    const targetTable =
+      section === 'menus'
+        ? 'menus'
+        : section === 'toppings'
+          ? 'toppings'
+          : 'expense_templates';
+    const sectionLabel =
+      section === 'menus'
+        ? 'Menu'
+        : section === 'toppings'
+          ? 'Topping'
+          : 'Item Belanja';
+
+    try {
+      setIsClearingAll(true);
+      await clearMasterTable(targetTable);
+      const cloudCleared = await clearCloudTable(targetTable);
+      resetForm();
+      setDeleteConfirmId(null);
+      setClearAllConfirm(false);
+      setFeedback(
+        cloudCleared
+          ? `Seluruh daftar ${sectionLabel} berhasil dikosongkan di HP & cloud.`
+          : `Daftar ${sectionLabel} dikosongkan di HP ini. Pastikan internet aktif lalu tekan Sinkronkan untuk menyelaraskan cloud.`
+      );
+    } catch (err) {
+      setErrorMsg(err?.message || `Gagal mengosongkan daftar ${sectionLabel}.`);
+    } finally {
+      setIsClearingAll(false);
+    }
   };
 
   const handleToggleActive = async (item) => {
@@ -514,10 +557,57 @@ export function MenuManagerPanel() {
           />
         </div>
 
-        <p className="text-xs font-bold text-stone-600">
-          Daftar Tersimpan ({filteredList.length}) — perubahan otomatis turun ke
-          HP kasir saat sinkron
-        </p>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="text-xs font-bold text-stone-600">
+            Daftar Tersimpan ({filteredList.length}) — otomatis selaras ke HP
+            kasir saat sinkron
+          </p>
+
+          {rawList.length > 0 &&
+            (clearAllConfirm ? (
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  disabled={isClearingAll}
+                  onClick={() => setClearAllConfirm(false)}
+                  className="min-h-[36px] rounded-lg border border-stone-200 bg-white px-2.5 text-[11px] font-bold text-stone-600"
+                >
+                  Batal
+                </button>
+                <button
+                  type="button"
+                  disabled={isClearingAll}
+                  onClick={handleClearAllSection}
+                  className="min-h-[36px] rounded-lg bg-rose-600 px-2.5 text-[11px] font-extrabold text-white disabled:opacity-50"
+                >
+                  {isClearingAll ? 'Menghapus...' : 'Ya, Kosongkan Semua'}
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setClearAllConfirm(true)}
+                className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2.5 text-[11px] font-bold text-rose-700 hover:bg-rose-100"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                <span>Kosongkan Semua</span>
+              </button>
+            ))}
+        </div>
+
+        {filteredList.length === 0 && (
+          <div className="rounded-2xl border border-dashed border-stone-300 bg-white/70 p-4 text-center text-xs text-stone-500">
+            {searchQuery.trim()
+              ? 'Tidak ada yang cocok dengan pencarian.'
+              : `Daftar ${
+                  section === 'menus'
+                    ? 'Menu'
+                    : section === 'toppings'
+                      ? 'Topping'
+                      : 'Belanja Bahan'
+                } masih kosong. Tambahkan item baru lewat form di atas.`}
+          </div>
+        )}
 
         {filteredList.map((item, idx) => {
           const isActive = item.is_active !== false;

@@ -582,8 +582,19 @@ export function KasirPage() {
           </span>
         </div>
 
-        <div className="grid grid-cols-2 gap-3">
-          {filteredMenus.map((menu) => {
+        {filteredMenus.length === 0 ? (
+          <div className="rounded-2xl border border-dashed border-stone-300 bg-white/80 p-5 text-center text-xs leading-relaxed text-stone-600">
+            <p className="font-extrabold text-stone-800">
+              Belum ada menu tersimpan
+            </p>
+            <p className="mt-1">
+              Pemilik dapat menambahkan daftar menu warung di tab{' '}
+              <strong>Laporan → Menu</strong>.
+            </p>
+          </div>
+        ) : (
+          <div className="grid grid-cols-2 gap-3">
+            {filteredMenus.map((menu) => {
             const meta =
               CATEGORY_META[menu.category] ||
               CATEGORY_META[MENU_CATEGORIES.MIE_AYAM];
@@ -657,7 +668,8 @@ export function KasirPage() {
               </button>
             );
           })}
-        </div>
+          </div>
+        )}
       </section>
 
       {/* Riwayat Transaksi Hari Ini */}

@@ -342,7 +342,7 @@ async function mergeCloudRowsIntoTable(
       return mapped;
     });
 
-  if (replaceSynced && cloudRows.length > 0) {
+  if (replaceSynced) {
     const syncedIdsToRemove = localRows
       .filter((row) => row.sync_status !== SYNC_STATUS.PENDING)
       .map((row) => row.id);
@@ -378,7 +378,10 @@ async function mergeCloudRowsIntoTable(
  * Menarik pembaruan master menu, topping, template belanja, karyawan, kasbon,
  * dan jadwal libur terbaru dari Supabase ke Dexie.js.
  */
-export async function pullMasterDataFromCloud({ replaceLocal = false } = {}) {
+export async function pullMasterDataFromCloud({
+  replaceLocal = true,
+  preserveKasirStock = false,
+} = {}) {
   if (!isSupabaseConfigured || !supabase) return 0;
 
   const [
@@ -442,20 +445,20 @@ export async function pullMasterDataFromCloud({ replaceLocal = false } = {}) {
       db.warung_holidays,
     ],
     async () => {
-      if (Array.isArray(menusRes.data) && menusRes.data.length > 0) {
+      if (Array.isArray(menusRes.data)) {
         pulled += await mergeCloudRowsIntoTable('menus', menusRes.data, {
           replaceSynced: replaceLocal,
-          preserveMenuStock: replaceLocal,
+          preserveMenuStock: preserveKasirStock,
         });
       }
 
-      if (Array.isArray(toppingsRes.data) && toppingsRes.data.length > 0) {
+      if (Array.isArray(toppingsRes.data)) {
         pulled += await mergeCloudRowsIntoTable('toppings', toppingsRes.data, {
           replaceSynced: replaceLocal,
         });
       }
 
-      if (Array.isArray(templatesRes.data) && templatesRes.data.length > 0) {
+      if (Array.isArray(templatesRes.data)) {
         pulled += await mergeCloudRowsIntoTable(
           'expense_templates',
           templatesRes.data,
@@ -463,7 +466,7 @@ export async function pullMasterDataFromCloud({ replaceLocal = false } = {}) {
         );
       }
 
-      if (hasEmployeesData && employeesRes.data.length > 0) {
+      if (hasEmployeesData) {
         pulled += await mergeCloudRowsIntoTable(
           'employees',
           employeesRes.data,
@@ -720,9 +723,10 @@ export async function syncNow({ role = 'kasir' } = {}) {
       });
     }
 
-    // 3. Tarik daftar master terbaru dari cloud ke Dexie.js
+    // 3. Tarik daftar master terbaru dari cloud ke Dexie.js (termasuk penyelarasan penghapusan antar-HP Pemilik)
     let pulledCount = await pullMasterDataFromCloud({
-      replaceLocal: role !== 'pemilik',
+      replaceLocal: true,
+      preserveKasirStock: role !== 'pemilik',
     });
 
     // 4. Khusus Pemilik: tarik juga data operasional terbaru dari HP kasir agar Kalender/Rekap/Dompet/Gajian sinkron
@@ -792,6 +796,40 @@ export async function deleteCloudRecord(tableName, id) {
     return true;
   } catch {
     enqueuePendingDelete(tableName, id);
+    return false;
+  }
+}
+
+/**
+ * Mengosongkan seluruh isi satu tabel master di Supabase (khusus Pemilik: menus / toppings / expense_templates).
+ * Tidak mempengaruhi riwayat transaksi maupun catatan pengeluaran yang sudah tersimpan.
+ */
+export async function clearCloudTable(tableName) {
+  const allowed = ['menus', 'toppings', 'expense_templates'];
+  if (!allowed.includes(tableName)) return false;
+  if (!isSupabaseConfigured || !supabase) return true;
+  if (typeof navigator !== 'undefined' && !navigator.onLine) return false;
+
+  try {
+    const {
+      data: { session },
+    } = await supabase.auth.getSession();
+    if (!session) return false;
+
+    const { error } = await supabase
+      .from(tableName)
+      .delete()
+      .not('id', 'is', null);
+
+    if (error) return false;
+
+    // Bersihkan juga antrean hapus offline untuk tabel ini karena sudah kosong di cloud
+    const remaining = readPendingDeletes().filter(
+      (entry) => entry.tableName !== tableName
+    );
+    writePendingDeletes(remaining);
+    return true;
+  } catch {
     return false;
   }
 }

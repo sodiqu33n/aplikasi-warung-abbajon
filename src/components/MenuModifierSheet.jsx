@@ -130,71 +130,73 @@ export function MenuModifierSheet({ menu, toppings, onClose, onAddToCart }) {
             </div>
           </div>
 
-          {/* Daftar Topping Tambahan */}
-          <div>
-            <div className="mb-2 flex items-center justify-between">
-              <p className="text-sm font-extrabold text-stone-900">
-                Topping Tambahan
-              </p>
-              <span className="text-xs text-stone-500">
-                Opsional (per porsi)
-              </span>
-            </div>
+          {/* Daftar Topping Tambahan (hanya tampil jika ada topping aktif) */}
+          {toppings.length > 0 && (
+            <div>
+              <div className="mb-2 flex items-center justify-between">
+                <p className="text-sm font-extrabold text-stone-900">
+                  Topping Tambahan
+                </p>
+                <span className="text-xs text-stone-500">
+                  Opsional (per porsi)
+                </span>
+              </div>
 
-            <div className="space-y-2.5">
-              {toppings.map((topping) => {
-                const currentQty = toppingQuantities[topping.id] || 0;
-                const isSelected = currentQty > 0;
+              <div className="space-y-2.5">
+                {toppings.map((topping) => {
+                  const currentQty = toppingQuantities[topping.id] || 0;
+                  const isSelected = currentQty > 0;
 
-                return (
-                  <div
-                    key={topping.id}
-                    className={`flex items-center justify-between gap-2 rounded-2xl border p-3 transition ${
-                      isSelected
-                        ? 'border-orange-300 bg-orange-50/80'
-                        : 'border-stone-200 bg-white'
-                    }`}
-                  >
-                    <div className="min-w-0">
-                      <p className="truncate text-sm font-bold text-stone-900">
-                        {topping.name}
-                      </p>
-                      <p className="text-xs font-semibold text-[#9A3412]">
-                        +{formatRupiah(topping.price)}
-                      </p>
+                  return (
+                    <div
+                      key={topping.id}
+                      className={`flex items-center justify-between gap-2 rounded-2xl border p-3 transition ${
+                        isSelected
+                          ? 'border-orange-300 bg-orange-50/80'
+                          : 'border-stone-200 bg-white'
+                      }`}
+                    >
+                      <div className="min-w-0">
+                        <p className="truncate text-sm font-bold text-stone-900">
+                          {topping.name}
+                        </p>
+                        <p className="text-xs font-semibold text-[#9A3412]">
+                          +{formatRupiah(topping.price)}
+                        </p>
+                      </div>
+
+                      <div className="flex shrink-0 items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => updateToppingQty(topping.id, -1)}
+                          disabled={currentQty === 0}
+                          aria-label={`Kurangi topping ${topping.name}`}
+                          className="flex h-12 w-12 items-center justify-center rounded-xl border border-stone-200 bg-stone-100 text-stone-800 transition hover:bg-stone-200 active:scale-95 disabled:opacity-35"
+                        >
+                          <Minus className="h-4 w-4" />
+                        </button>
+                        <span className="min-w-[22px] text-center text-sm font-extrabold text-stone-900">
+                          {currentQty}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => updateToppingQty(topping.id, 1)}
+                          aria-label={`Tambah topping ${topping.name}`}
+                          className={`flex h-12 w-12 items-center justify-center rounded-xl transition active:scale-95 ${
+                            isSelected
+                              ? 'bg-[#9A3412] text-white'
+                              : 'bg-orange-100 text-[#9A3412] hover:bg-orange-200'
+                          }`}
+                        >
+                          <Plus className="h-4 w-4" />
+                        </button>
+                      </div>
                     </div>
-
-                    <div className="flex shrink-0 items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => updateToppingQty(topping.id, -1)}
-                        disabled={currentQty === 0}
-                        aria-label={`Kurangi topping ${topping.name}`}
-                        className="flex h-12 w-12 items-center justify-center rounded-xl border border-stone-200 bg-stone-100 text-stone-800 transition hover:bg-stone-200 active:scale-95 disabled:opacity-35"
-                      >
-                        <Minus className="h-4 w-4" />
-                      </button>
-                      <span className="min-w-[22px] text-center text-sm font-extrabold text-stone-900">
-                        {currentQty}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => updateToppingQty(topping.id, 1)}
-                        aria-label={`Tambah topping ${topping.name}`}
-                        className={`flex h-12 w-12 items-center justify-center rounded-xl transition active:scale-95 ${
-                          isSelected
-                            ? 'bg-[#9A3412] text-white'
-                            : 'bg-orange-100 text-[#9A3412] hover:bg-orange-200'
-                        }`}
-                      >
-                        <Plus className="h-4 w-4" />
-                      </button>
-                    </div>
-                  </div>
-                );
-              })}
+                  );
+                })}
+              </div>
             </div>
-          </div>
+          )}
         </div>
 
         {/* Tombol Tambah ke Pesanan */}

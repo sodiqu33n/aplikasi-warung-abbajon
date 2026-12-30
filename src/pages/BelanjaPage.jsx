@@ -350,44 +350,52 @@ export function BelanjaPage() {
           </span>
         </div>
 
-        <div className="mt-3 grid grid-cols-2 gap-2">
-          {activeTemplates.map((item) => {
-            const isSelected =
-              itemName.trim().toLowerCase() === item.name.toLowerCase();
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => handleSelectTemplate(item)}
-                className={`flex min-h-[50px] items-center gap-2 rounded-xl border px-3 py-2 text-left transition active:scale-[0.98] ${
-                  isSelected
-                    ? 'border-[#9A3412] bg-orange-50 text-[#9A3412] shadow-xs'
-                    : 'border-stone-200 bg-stone-50/70 text-stone-800 hover:border-orange-300 hover:bg-orange-50/40'
-                }`}
-              >
-                {item.image_url ? (
-                  <img
-                    src={item.image_url}
-                    alt={item.name}
-                    className="h-8 w-8 shrink-0 rounded-lg border border-stone-200 object-cover"
-                  />
-                ) : (
-                  <span
-                    aria-hidden="true"
-                    className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-base ${
-                      isSelected ? 'bg-[#9A3412] text-white' : 'bg-orange-100'
-                    }`}
-                  >
-                    {getTemplateIcon(item)}
+        {activeTemplates.length === 0 ? (
+          <div className="mt-3 rounded-xl border border-dashed border-stone-300 bg-stone-50/70 p-3.5 text-center text-xs leading-relaxed text-stone-600">
+            Tombol cepat belanja bahan masih kosong. Anda tetap bisa ketik nama
+            barang langsung di form bawah, atau tambah tombol cepat di{' '}
+            <strong>Laporan → Menu → Belanja</strong>.
+          </div>
+        ) : (
+          <div className="mt-3 grid grid-cols-2 gap-2">
+            {activeTemplates.map((item) => {
+              const isSelected =
+                itemName.trim().toLowerCase() === item.name.toLowerCase();
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => handleSelectTemplate(item)}
+                  className={`flex min-h-[50px] items-center gap-2 rounded-xl border px-3 py-2 text-left transition active:scale-[0.98] ${
+                    isSelected
+                      ? 'border-[#9A3412] bg-orange-50 text-[#9A3412] shadow-xs'
+                      : 'border-stone-200 bg-stone-50/70 text-stone-800 hover:border-orange-300 hover:bg-orange-50/40'
+                  }`}
+                >
+                  {item.image_url ? (
+                    <img
+                      src={item.image_url}
+                      alt={item.name}
+                      className="h-8 w-8 shrink-0 rounded-lg border border-stone-200 object-cover"
+                    />
+                  ) : (
+                    <span
+                      aria-hidden="true"
+                      className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-base ${
+                        isSelected ? 'bg-[#9A3412] text-white' : 'bg-orange-100'
+                      }`}
+                    >
+                      {getTemplateIcon(item)}
+                    </span>
+                  )}
+                  <span className="text-xs font-bold leading-tight">
+                    {item.name}
                   </span>
-                )}
-                <span className="text-xs font-bold leading-tight">
-                  {item.name}
-                </span>
-              </button>
-            );
-          })}
-        </div>
+                </button>
+              );
+            })}
+          </div>
+        )}
       </section>
 
       {/* Form Catat / Edit Belanja & Pengeluaran */}

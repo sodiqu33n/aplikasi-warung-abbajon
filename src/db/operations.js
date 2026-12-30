@@ -641,6 +641,12 @@ export async function upsertMenuItem({
   }
 
   const all = await db.menus.toArray();
+  const duplicate = all.find(
+    (m) => String(m.name || '').trim().toLowerCase() === cleanName.toLowerCase()
+  );
+  if (duplicate) {
+    throw new Error(`Menu "${cleanName}" sudah ada di daftar.`);
+  }
   const maxOrder = all.reduce((m, r) => Math.max(m, Number(r.sort_order) || 0), 0);
   const record = createOperationalRecord({
     name: cleanName,
@@ -686,6 +692,12 @@ export async function upsertToppingItem({
   }
 
   const all = await db.toppings.toArray();
+  const duplicate = all.find(
+    (t) => String(t.name || '').trim().toLowerCase() === cleanName.toLowerCase()
+  );
+  if (duplicate) {
+    throw new Error(`Topping "${cleanName}" sudah ada di daftar.`);
+  }
   const maxOrder = all.reduce((m, r) => Math.max(m, Number(r.sort_order) || 0), 0);
   const record = createOperationalRecord({
     name: cleanName,
@@ -731,6 +743,12 @@ export async function upsertExpenseTemplateItem({
   }
 
   const all = await db.expense_templates.toArray();
+  const duplicate = all.find(
+    (t) => String(t.name || '').trim().toLowerCase() === cleanName.toLowerCase()
+  );
+  if (duplicate) {
+    throw new Error(`Item belanja "${cleanName}" sudah ada di daftar.`);
+  }
   const maxOrder = all.reduce((m, r) => Math.max(m, Number(r.sort_order) || 0), 0);
   const record = createOperationalRecord({
     name: cleanName,
@@ -748,6 +766,15 @@ export async function upsertExpenseTemplateItem({
 export async function deleteExpenseTemplateItem(id) {
   if (!id) return;
   await db.expense_templates.delete(id);
+}
+
+/**
+ * Mengosongkan seluruh isi satu tabel master di Dexie lokal (menus / toppings / expense_templates).
+ */
+export async function clearMasterTable(tableName) {
+  const allowed = ['menus', 'toppings', 'expense_templates'];
+  if (!allowed.includes(tableName)) return;
+  await db.table(tableName).clear();
 }
 
 /**
