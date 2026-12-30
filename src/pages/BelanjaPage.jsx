@@ -13,8 +13,15 @@ import {
   X,
   Zap,
 } from 'lucide-react';
-import { db, EXPENSE_CATEGORIES, EXPENSE_SOURCES } from '../db/db';
+import {
+  db,
+  EXPENSE_CATEGORIES,
+  EXPENSE_SOURCES,
+  KASBON_BORROWER_TYPES,
+  KASBON_STATUS,
+} from '../db/db';
 import { getTodayExpenses, saveExpense } from '../db/operations';
+import { getAllKasbons, markKasbonPaid } from '../db/payrollOps';
 import { useSync } from '../hooks/useSync';
 import { formatJam, formatRupiah } from '../utils/format';
 
@@ -63,6 +70,10 @@ export function BelanjaPage() {
   const [category, setCategory] = useState(EXPENSE_CATEGORIES.BAHAN);
   const [source, setSource] = useState(EXPENSE_SOURCES.LACI);
   const [kasbonName, setKasbonName] = useState('');
+  const [kasbonBorrowerType, setKasbonBorrowerType] = useState(
+    KASBON_BORROWER_TYPES.PELANGGAN
+  );
+  const [kasbonEmployeeId, setKasbonEmployeeId] = useState('');
   const [notes, setNotes] = useState('');
   const [isSaving, setIsSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
@@ -77,6 +88,22 @@ export function BelanjaPage() {
   );
 
   const todayExpenses = useLiveQuery(() => getTodayExpenses(), [], []);
+  const employees = useLiveQuery(
+    () => db.employees.orderBy('name').toArray(),
+    [],
+    []
+  );
+  const allKasbons = useLiveQuery(() => getAllKasbons(), [], []);
+
+  const activeEmployees = useMemo(
+    () => employees.filter((e) => e.is_active !== false),
+    [employees]
+  );
+
+  const unpaidKasbons = useMemo(
+    () => allKasbons.filter((k) => k.status === KASBON_STATUS.BELUM_LUNAS),
+    [allKasbons]
+  );
 
   const activeTemplates = useMemo(
     () => templates.filter((item) => item.is_active !== false),
@@ -126,11 +153,20 @@ export function BelanjaPage() {
     try {
       setIsSaving(true);
       const saved = await saveExpense({
-        itemName,
+        itemName:
+          itemName.trim() ||
+          (category === EXPENSE_CATEGORIES.KASBON && kasbonName.trim()
+            ? `Kasbon ${kasbonName.trim()}`
+            : ''),
         category,
         amount: numericAmount,
         source,
         kasbonName,
+        kasbonBorrowerType,
+        kasbonEmployeeId:
+          kasbonBorrowerType === KASBON_BORROWER_TYPES.KARYAWAN
+            ? kasbonEmployeeId || null
+            : null,
         notes,
       });
 
@@ -145,6 +181,7 @@ export function BelanjaPage() {
       setItemName('');
       setAmountInput('');
       setKasbonName('');
+      setKasbonEmployeeId('');
       setNotes('');
       triggerSync();
     } catch (error) {
@@ -346,27 +383,96 @@ export function BelanjaPage() {
           </div>
         </div>
 
-        {/* Kolom Nama khusus Kasbon */}
+        {/* Kolom Nama khusus Kasbon (Karyawan / Pelanggan) */}
         {category === EXPENSE_CATEGORIES.KASBON && (
-          <div className="rounded-xl border border-violet-200 bg-violet-50/70 p-3">
-            <label
-              htmlFor="expense-kasbon-name"
-              className="flex items-center gap-1.5 text-xs font-bold text-violet-950"
-            >
-              <UserRound className="h-4 w-4" />
-              <span>Nama Orang yang Kasbon</span>
-            </label>
-            <input
-              id="expense-kasbon-name"
-              type="text"
-              placeholder="Mis. Pak Budi atau Mas Andi"
-              value={kasbonName}
-              onChange={(e) => {
-                setKasbonName(e.target.value);
-                setErrorMsg('');
-              }}
-              className="mt-1.5 min-h-[48px] w-full rounded-xl border border-violet-300 bg-white px-3.5 text-sm font-semibold text-stone-900 outline-none focus:border-violet-600 focus:ring-2 focus:ring-violet-200"
-            />
+          <div className="space-y-2.5 rounded-xl border border-violet-200 bg-violet-50/70 p-3">
+            <div className="grid grid-cols-2 gap-1.5">
+              <button
+                type="button"
+                onClick={() => {
+                  setKasbonBorrowerType(KASBON_BORROWER_TYPES.KARYAWAN);
+                  setErrorMsg('');
+                }}
+                className={`min-h-[44px] rounded-xl border text-xs font-extrabold ${
+                  kasbonBorrowerType === KASBON_BORROWER_TYPES.KARYAWAN
+                    ? 'border-violet-700 bg-violet-700 text-white'
+                    : 'border-violet-200 bg-white text-violet-900'
+                }`}
+              >
+                Kasbon Karyawan
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setKasbonBorrowerType(KASBON_BORROWER_TYPES.PELANGGAN);
+                  setKasbonEmployeeId('');
+                  setErrorMsg('');
+                }}
+                className={`min-h-[44px] rounded-xl border text-xs font-extrabold ${
+                  kasbonBorrowerType === KASBON_BORROWER_TYPES.PELANGGAN
+                    ? 'border-violet-700 bg-violet-700 text-white'
+                    : 'border-violet-200 bg-white text-violet-900'
+                }`}
+              >
+                Kasbon Pelanggan
+              </button>
+            </div>
+
+            {kasbonBorrowerType === KASBON_BORROWER_TYPES.KARYAWAN &&
+              activeEmployees.length > 0 && (
+                <div>
+                  <p className="text-[11px] font-bold text-violet-900">
+                    Pilih Karyawan (otomatis potong gaji)
+                  </p>
+                  <div className="mt-1.5 flex flex-wrap gap-1.5">
+                    {activeEmployees.map((emp) => {
+                      const picked = kasbonEmployeeId === emp.id;
+                      return (
+                        <button
+                          key={emp.id}
+                          type="button"
+                          onClick={() => {
+                            setKasbonEmployeeId(emp.id);
+                            setKasbonName(emp.name);
+                            if (!itemName.trim()) {
+                              setItemName(`Kasbon ${emp.name}`);
+                            }
+                            setErrorMsg('');
+                          }}
+                          className={`min-h-[44px] rounded-xl border px-3 text-xs font-bold ${
+                            picked
+                              ? 'border-violet-700 bg-violet-700 text-white'
+                              : 'border-violet-200 bg-white text-violet-950'
+                          }`}
+                        >
+                          {emp.name}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+            <div>
+              <label
+                htmlFor="expense-kasbon-name"
+                className="flex items-center gap-1.5 text-xs font-bold text-violet-950"
+              >
+                <UserRound className="h-4 w-4" />
+                <span>Nama Orang yang Kasbon</span>
+              </label>
+              <input
+                id="expense-kasbon-name"
+                type="text"
+                placeholder="Mis. Pak Budi atau Mas Andi"
+                value={kasbonName}
+                onChange={(e) => {
+                  setKasbonName(e.target.value);
+                  setErrorMsg('');
+                }}
+                className="mt-1.5 min-h-[48px] w-full rounded-xl border border-violet-300 bg-white px-3.5 text-sm font-semibold text-stone-900 outline-none focus:border-violet-600 focus:ring-2 focus:ring-violet-200"
+              />
+            </div>
           </div>
         )}
 
@@ -523,6 +629,94 @@ export function BelanjaPage() {
           </div>
         )}
       </section>
+
+      {/* Daftar Kasbon Belum Lunas (Bisa Langsung Ditandai Lunas di Kasir) */}
+      {unpaidKasbons.length > 0 && (
+        <section aria-label="Kasbon belum lunas" className="space-y-2 pt-1">
+          <div className="flex items-center justify-between">
+            <h3 className="text-sm font-bold text-violet-950">
+              Kasbon Belum Lunas ({unpaidKasbons.length})
+            </h3>
+            <span className="text-xs font-extrabold text-violet-800">
+              {formatRupiah(
+                unpaidKasbons.reduce(
+                  (sum, k) =>
+                    sum +
+                    Math.max(
+                      0,
+                      (Number(k.amount) || 0) - (Number(k.paid_amount) || 0)
+                    ),
+                  0
+                )
+              )}
+            </span>
+          </div>
+          <div className="space-y-2">
+            {unpaidKasbons.map((k) => {
+              const sisa = Math.max(
+                0,
+                (Number(k.amount) || 0) - (Number(k.paid_amount) || 0)
+              );
+              return (
+                <div
+                  key={k.id}
+                  className="rounded-2xl border border-violet-200 bg-white p-3 text-xs shadow-xs"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <p className="text-sm font-extrabold text-stone-900">
+                        {k.borrower_name}
+                      </p>
+                      <p className="text-[11px] text-stone-500">
+                        {k.borrower_type === KASBON_BORROWER_TYPES.KARYAWAN
+                          ? 'Karyawan (bisa potong gaji)'
+                          : 'Pelanggan'}
+                      </p>
+                    </div>
+                    <p className="text-sm font-extrabold text-violet-900">
+                      {formatRupiah(sisa)}
+                    </p>
+                  </div>
+                  <div className="mt-2.5 grid grid-cols-2 gap-1.5">
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await markKasbonPaid({
+                          kasbonId: k.id,
+                          repaymentSource: EXPENSE_SOURCES.LACI,
+                        });
+                        setSuccessMsg(
+                          `Kasbon ${k.borrower_name} lunas & masuk ke Uang Laci.`
+                        );
+                        triggerSync();
+                      }}
+                      className="min-h-[44px] rounded-xl border border-emerald-200 bg-emerald-50 text-[11px] font-extrabold text-emerald-800 hover:bg-emerald-100"
+                    >
+                      Bayar Lunas (Laci)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await markKasbonPaid({
+                          kasbonId: k.id,
+                          repaymentSource: EXPENSE_SOURCES.TRANSFER,
+                        });
+                        setSuccessMsg(
+                          `Kasbon ${k.borrower_name} lunas lewat Transfer.`
+                        );
+                        triggerSync();
+                      }}
+                      className="min-h-[44px] rounded-xl border border-stone-200 bg-stone-50 text-[11px] font-extrabold text-stone-700 hover:bg-stone-100"
+                    >
+                      Bayar Lunas (Transfer)
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
     </div>
   );
 }

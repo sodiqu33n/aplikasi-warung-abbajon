@@ -36,26 +36,20 @@ AS $$
   );
 $$;
 
--- Trigger otomatis membuat baris profile saat akun baru terdaftar di auth.users
+-- Trigger otomatis membuat baris profile saat akun baru terdaftar di auth.users.
+-- KEAMANAN: Peran akun baru SELALU 'kasir' (tidak membaca metadata dari klien).
 CREATE OR REPLACE FUNCTION public.handle_new_user()
 RETURNS TRIGGER
 LANGUAGE plpgsql
 SECURITY DEFINER
 SET search_path = public
 AS $$
-DECLARE
-  v_role TEXT;
 BEGIN
-  v_role := CASE
-    WHEN NEW.raw_user_meta_data ->> 'role' = 'pemilik' THEN 'pemilik'
-    ELSE 'kasir'
-  END;
-
   INSERT INTO public.profiles (id, full_name, role)
   VALUES (
     NEW.id,
-    COALESCE(NEW.raw_user_meta_data ->> 'full_name', split_part(NEW.email, '@', 1)),
-    v_role
+    COALESCE(NULLIF(trim(NEW.raw_user_meta_data ->> 'full_name'), ''), split_part(NEW.email, '@', 1)),
+    'kasir'
   )
   ON CONFLICT (id) DO NOTHING;
 

@@ -39,22 +39,30 @@ async function fetchProfileFromSupabase(authUser) {
   try {
     const { data, error } = await supabase
       .from('profiles')
-      .select('full_name, role')
+      .select('full_name, role, is_active')
       .eq('id', authUser.id)
       .maybeSingle();
 
     if (error || !data) {
-      const metaRole =
-        authUser.user_metadata?.role === USER_ROLES.PEMILIK
-          ? USER_ROLES.PEMILIK
-          : USER_ROLES.KASIR;
       return {
         id: authUser.id,
         email: authUser.email || '',
         fullName:
           authUser.user_metadata?.full_name ||
           (authUser.email ? authUser.email.split('@')[0] : 'Pengguna'),
-        role: metaRole,
+        role: USER_ROLES.KASIR,
+        isActive: true,
+        mode: 'supabase',
+      };
+    }
+
+    if (data.is_active === false) {
+      return {
+        id: authUser.id,
+        email: authUser.email || '',
+        fullName: data.full_name || 'Pengguna',
+        role: USER_ROLES.KASIR,
+        isActive: false,
         mode: 'supabase',
       };
     }
@@ -67,6 +75,7 @@ async function fetchProfileFromSupabase(authUser) {
         (authUser.email ? authUser.email.split('@')[0] : 'Pengguna'),
       role:
         data.role === USER_ROLES.PEMILIK ? USER_ROLES.PEMILIK : USER_ROLES.KASIR,
+      isActive: true,
       mode: 'supabase',
     };
   } catch {
@@ -95,8 +104,14 @@ export function AuthProvider({ children }) {
         if (session?.user) {
           const profile = await fetchProfileFromSupabase(session.user);
           if (mounted && profile) {
-            setUser(profile);
-            writeCachedUser(profile);
+            if (profile.isActive === false) {
+              await supabase.auth.signOut();
+              setUser(null);
+              writeCachedUser(null);
+            } else {
+              setUser(profile);
+              writeCachedUser(profile);
+            }
           }
         }
       })
@@ -155,6 +170,12 @@ export function AuthProvider({ children }) {
       }
 
       const profile = await fetchProfileFromSupabase(data.user);
+      if (profile && profile.isActive === false) {
+        await supabase.auth.signOut();
+        throw new Error(
+          'Akun ini sedang dinonaktifkan oleh Pemilik. Hubungi Pemilik warung.'
+        );
+      }
       setUser(profile);
       writeCachedUser(profile);
       return profile;

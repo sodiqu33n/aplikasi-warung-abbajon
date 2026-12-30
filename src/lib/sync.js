@@ -120,17 +120,24 @@ async function pushPendingTable(tableName, onConflictColumn = 'id') {
 export async function pullMasterDataFromCloud({ replaceLocal = false } = {}) {
   if (!isSupabaseConfigured || !supabase) return 0;
 
-  const [menusRes, toppingsRes, templatesRes] = await Promise.all([
-    supabase.from('menus').select('*').order('sort_order', { ascending: true }),
-    supabase
-      .from('toppings')
-      .select('*')
-      .order('sort_order', { ascending: true }),
-    supabase
-      .from('expense_templates')
-      .select('*')
-      .order('sort_order', { ascending: true }),
-  ]);
+  const [menusRes, toppingsRes, templatesRes, employeesRes, kasbonsRes] =
+    await Promise.all([
+      supabase.from('menus').select('*').order('sort_order', { ascending: true }),
+      supabase
+        .from('toppings')
+        .select('*')
+        .order('sort_order', { ascending: true }),
+      supabase
+        .from('expense_templates')
+        .select('*')
+        .order('sort_order', { ascending: true }),
+      supabase.from('employees').select('*').order('name', { ascending: true }),
+      supabase
+        .from('kasbons')
+        .select('*')
+        .order('created_at', { ascending: false })
+        .limit(100),
+    ]);
 
   if (menusRes.error) throw new Error(`Gagal tarik menu: ${menusRes.error.message}`);
   if (toppingsRes.error) {
@@ -141,12 +148,15 @@ export async function pullMasterDataFromCloud({ replaceLocal = false } = {}) {
       `Gagal tarik template belanja: ${templatesRes.error.message}`
     );
   }
+  // Tabel Tahap 5 opsional jika pengguna belum menjalankan migrasi Tahap 5 di Supabase
+  const hasEmployeesData = !employeesRes.error && Array.isArray(employeesRes.data);
+  const hasKasbonsData = !kasbonsRes.error && Array.isArray(kasbonsRes.data);
 
   let pulled = 0;
 
   await db.transaction(
     'rw',
-    [db.menus, db.toppings, db.expense_templates],
+    [db.menus, db.toppings, db.expense_templates, db.employees, db.kasbons],
     async () => {
       if (Array.isArray(menusRes.data) && menusRes.data.length > 0) {
         const syncedMenus = menusRes.data.map((row) => ({
@@ -176,6 +186,25 @@ export async function pullMasterDataFromCloud({ replaceLocal = false } = {}) {
         if (replaceLocal) await db.expense_templates.clear();
         await db.expense_templates.bulkPut(syncedTemplates);
         pulled += syncedTemplates.length;
+      }
+
+      if (hasEmployeesData && employeesRes.data.length > 0) {
+        const syncedEmployees = employeesRes.data.map((row) => ({
+          ...row,
+          sync_status: SYNC_STATUS.SYNCED,
+        }));
+        if (replaceLocal) await db.employees.clear();
+        await db.employees.bulkPut(syncedEmployees);
+        pulled += syncedEmployees.length;
+      }
+
+      if (hasKasbonsData && kasbonsRes.data.length > 0) {
+        const syncedKasbons = kasbonsRes.data.map((row) => ({
+          ...row,
+          sync_status: SYNC_STATUS.SYNCED,
+        }));
+        await db.kasbons.bulkPut(syncedKasbons);
+        pulled += syncedKasbons.length;
       }
     }
   );
@@ -229,11 +258,12 @@ export async function syncNow({ role = 'kasir' } = {}) {
 
     let pushedCount = 0;
 
-    // 1. Pemilik boleh push perubahan master data (menu, topping, template belanja)
+    // 1. Pemilik boleh push perubahan master data & gaji
     if (role === 'pemilik') {
       pushedCount += await pushPendingTable('menus', 'id');
       pushedCount += await pushPendingTable('toppings', 'id');
       pushedCount += await pushPendingTable('expense_templates', 'id');
+      pushedCount += await pushPendingTable('employees', 'id');
     }
 
     // 2. Semua peran push data operasional (urut sesuai foreign key)
@@ -241,6 +271,12 @@ export async function syncNow({ role = 'kasir' } = {}) {
     pushedCount += await pushPendingTable('transaction_items', 'id');
     pushedCount += await pushPendingTable('expenses', 'id');
     pushedCount += await pushPendingTable('daily_closings', 'id');
+    pushedCount += await pushPendingTable('attendances', 'id');
+    pushedCount += await pushPendingTable('kasbons', 'id');
+
+    if (role === 'pemilik') {
+      pushedCount += await pushPendingTable('payrolls', 'id');
+    }
 
     // 3. Tarik daftar menu, topping, dan template belanja terbaru dari cloud ke Dexie.js
     const pulledCount = await pullMasterDataFromCloud({

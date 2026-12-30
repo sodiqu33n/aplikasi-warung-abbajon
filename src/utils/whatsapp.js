@@ -46,6 +46,7 @@ export function buildWhatsAppClosingReport({
   const transferExpenses = Number(summary?.transferExpenses) || 0;
   const priveExpenses = Number(summary?.priveExpenses) || 0;
   const kasbonExpenses = Number(summary?.kasbonExpenses) || 0;
+  const laciKasbonRepayments = Number(summary?.laciKasbonRepayments) || 0;
   const netCash = Number(summary?.netCash) || 0;
   const txCount = Number(summary?.transactionCount) || 0;
   const voidedCount = Number(summary?.voidedCount) || 0;
@@ -82,6 +83,9 @@ export function buildWhatsAppClosingReport({
     '--------------------------------',
     '*HITUNGAN UANG DI LACI*',
     `• Modal Awal Laci: ${formatRupiah(openingCash)}`,
+    ...(laciKasbonRepayments > 0
+      ? [`• Pelunasan Kasbon ke Laci: +${formatRupiah(laciKasbonRepayments)}`]
+      : []),
     `• Seharusnya di Laci: ${formatRupiah(expectedCash)}`,
     `• Uang Fisik di Laci: ${hasActual ? formatRupiah(actualCash) : '-'}`,
     `*Status Laci:* ${statusLaciText}`
@@ -99,6 +103,51 @@ export function buildWhatsAppClosingReport({
 /**
  * Membangun tautan wa.me siap buka untuk mengirim laporan ke WhatsApp.
  */
-export function buildWhatsAppUrl(reportText) {
-  return `https://wa.me/?text=${encodeURIComponent(reportText)}`;
+export function buildWhatsAppUrl(reportText, phone = '') {
+  const cleanDigits = String(phone || '').replace(/\D/g, '');
+  let normalizedPhone = cleanDigits;
+  if (normalizedPhone.startsWith('0')) {
+    normalizedPhone = `62${normalizedPhone.slice(1)}`;
+  }
+  const base = normalizedPhone ? `https://wa.me/${normalizedPhone}` : 'https://wa.me/';
+  return `${base}?text=${encodeURIComponent(reportText)}`;
+}
+
+/**
+ * Menyusun teks Slip Gaji karyawan dalam Bahasa Indonesia sehari-hari untuk dikirim via WhatsApp.
+ */
+export function buildWhatsAppPayslip(payroll) {
+  if (!payroll) return '';
+  const sourceLabel =
+    payroll.source === 'transfer' ? 'Transfer / Rekening' : 'Tunai (Uang Laci)';
+
+  const lines = [
+    '*SLIP GAJI WARUNG ABBAJON*',
+    `Nama: ${payroll.employee_name}`,
+    `Periode: ${payroll.period_start} s/d ${payroll.period_end}`,
+    '--------------------------------',
+    `• Hari Masuk: ${payroll.days_present} hari` +
+      (payroll.days_half > 0 ? ` + ${payroll.days_half} setengah hari` : ''),
+    `• Gaji + Uang Makan: ${formatRupiah(payroll.gross_salary)}`,
+  ];
+
+  if (Number(payroll.bonus) > 0) {
+    lines.push(`• Bonus / Lembur: +${formatRupiah(payroll.bonus)}`);
+  }
+  if (Number(payroll.kasbon_deduction) > 0) {
+    lines.push(`• Potong Kasbon: -${formatRupiah(payroll.kasbon_deduction)}`);
+  }
+
+  lines.push(
+    '--------------------------------',
+    `*Total Diterima:* ${formatRupiah(payroll.net_salary)}`,
+    `Cara Bayar: ${sourceLabel}`
+  );
+
+  if (payroll.notes) {
+    lines.push(`Catatan: ${payroll.notes}`);
+  }
+
+  lines.push('', '_Terima kasih atas kerja kerasnya di Warung Abbajon!_');
+  return lines.join('\n');
 }

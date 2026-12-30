@@ -13,6 +13,7 @@ import {
   Wallet,
   X,
 } from 'lucide-react';
+import { ATTENDANCE_STATUS, db } from '../db/db';
 import {
   getLocalDateKey,
   getRecentDailyClosings,
@@ -20,6 +21,10 @@ import {
   getTodaySummary,
   saveDailyClosing,
 } from '../db/operations';
+import {
+  getAttendanceMapByDate,
+  setEmployeeAttendance,
+} from '../db/payrollOps';
 import { useSync } from '../hooks/useSync';
 import { formatJam, formatRupiah, formatTanggalHariIni } from '../utils/format';
 import {
@@ -83,11 +88,26 @@ export function TutupPage() {
     transferExpenses: 0,
     priveExpenses: 0,
     kasbonExpenses: 0,
+    laciKasbonRepayments: 0,
     netCash: 0,
   });
 
   const todayClosing = useLiveQuery(() => getTodayDailyClosing(), [], null);
   const recentClosings = useLiveQuery(() => getRecentDailyClosings(5), [], []);
+  const employees = useLiveQuery(
+    () => db.employees.orderBy('name').toArray(),
+    [],
+    []
+  );
+  const activeEmployees = useMemo(
+    () => employees.filter((e) => e.is_active !== false),
+    [employees]
+  );
+  const todayAttendanceMap = useLiveQuery(
+    () => getAttendanceMapByDate(todayDateKey),
+    [todayDateKey],
+    {}
+  );
 
   // Jika hari ini sudah pernah simpan Tutup Warung di Dexie, muat angkanya sekali saat pertama buka
   useEffect(() => {
@@ -104,8 +124,10 @@ export function TutupPage() {
     ? Number(String(actualInput).replace(/\D/g, '')) || 0
     : null;
 
-  // Rumus PRD: Modal Awal + Penjualan Tunai Hari Ini - Pengeluaran dari Uang Laci
-  const expectedCash = openingCash + summary.cashSales - summary.laciExpenses;
+  // Rumus PRD: Modal Awal + Penjualan Tunai + Pelunasan Kasbon ke Laci - Pengeluaran dari Uang Laci
+  const laciKasbonIn = Number(summary.laciKasbonRepayments) || 0;
+  const expectedCash =
+    openingCash + summary.cashSales + laciKasbonIn - summary.laciExpenses;
   const discrepancy = hasActualInput ? actualCash - expectedCash : null;
   const statusMeta = hasActualInput ? getDrawerStatusMeta(discrepancy) : null;
 
@@ -332,6 +354,14 @@ export function TutupPage() {
               +{formatRupiah(summary.cashSales)}
             </span>
           </div>
+          {laciKasbonIn > 0 && (
+            <div className="flex items-center justify-between text-stone-600">
+              <span>Pelunasan Kasbon ke Laci</span>
+              <span className="font-bold text-emerald-700">
+                +{formatRupiah(laciKasbonIn)}
+              </span>
+            </div>
+          )}
           <div className="flex items-center justify-between text-stone-600">
             <span>Pengeluaran dari Uang Laci</span>
             <span className="font-bold text-rose-700">
@@ -433,6 +463,63 @@ export function TutupPage() {
           </span>
         </button>
       </section>
+
+      {/* Absensi Cepat Karyawan Hari Ini (jika ada karyawan aktif) */}
+      {activeEmployees.length > 0 && (
+        <section
+          aria-label="Absensi cepat karyawan hari ini"
+          className="rounded-2xl border border-stone-200 bg-white p-4 shadow-xs"
+        >
+          <h3 className="text-sm font-extrabold text-stone-900">
+            Absensi Karyawan Hari Ini
+          </h3>
+          <p className="mt-0.5 text-[11px] text-stone-500">
+            Pastikan kehadiran hari ini sudah dicentang sebelum tutup warung.
+          </p>
+          <div className="mt-3 space-y-2">
+            {activeEmployees.map((emp) => {
+              const status = todayAttendanceMap[emp.id]?.status || '';
+              return (
+                <div
+                  key={emp.id}
+                  className="flex items-center justify-between gap-2 rounded-xl border border-stone-100 bg-stone-50/70 p-2.5"
+                >
+                  <span className="truncate text-xs font-extrabold text-stone-900">
+                    {emp.name}
+                  </span>
+                  <div className="flex shrink-0 gap-1">
+                    {[
+                      { id: ATTENDANCE_STATUS.HADIR, label: 'Hadir' },
+                      { id: ATTENDANCE_STATUS.SETENGAH, label: '½' },
+                      { id: ATTENDANCE_STATUS.LIBUR, label: 'Libur' },
+                    ].map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={async () => {
+                          await setEmployeeAttendance({
+                            employeeId: emp.id,
+                            dateKey: todayDateKey,
+                            status: opt.id,
+                          });
+                          triggerSync();
+                        }}
+                        className={`min-h-[40px] rounded-lg border px-2.5 text-[11px] font-bold ${
+                          status === opt.id
+                            ? 'border-emerald-600 bg-emerald-600 text-white'
+                            : 'border-stone-200 bg-white text-stone-700'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
 
       {/* Kirim Laporan ke WhatsApp + Pratinjau Teks */}
       <section

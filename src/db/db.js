@@ -2,7 +2,7 @@ import Dexie from 'dexie';
 import { v4 as uuidv4 } from 'uuid';
 
 /**
- * Status sinkronisasi data lokal terhadap cloud (Supabase pada Tahap 4).
+ * Status sinkronisasi data lokal terhadap cloud Supabase.
  */
 export const SYNC_STATUS = Object.freeze({
   PENDING: 'pending',
@@ -43,8 +43,31 @@ export const EXPENSE_SOURCES = Object.freeze({
   TRANSFER: 'transfer',
 });
 
+export const PAY_TYPES = Object.freeze({
+  HARIAN: 'harian',
+  MINGGUAN: 'mingguan',
+  BULANAN: 'bulanan',
+});
+
+export const ATTENDANCE_STATUS = Object.freeze({
+  HADIR: 'hadir',
+  SETENGAH: 'setengah',
+  LIBUR: 'libur',
+  IZIN: 'izin',
+});
+
+export const KASBON_BORROWER_TYPES = Object.freeze({
+  KARYAWAN: 'karyawan',
+  PELANGGAN: 'pelanggan',
+});
+
+export const KASBON_STATUS = Object.freeze({
+  BELUM_LUNAS: 'belum_lunas',
+  LUNAS: 'lunas',
+});
+
 /**
- * Daftar seluruh tabel operasional sesuai PRD yang wajib memiliki:
+ * Daftar seluruh tabel operasional yang wajib memiliki:
  * id (UUID v4), created_at, updated_at, dan sync_status ('pending' | 'synced').
  */
 export const OPERATIONAL_TABLES = Object.freeze([
@@ -55,6 +78,10 @@ export const OPERATIONAL_TABLES = Object.freeze([
   'expenses',
   'daily_closings',
   'expense_templates',
+  'employees',
+  'attendances',
+  'kasbons',
+  'payrolls',
 ]);
 
 /**
@@ -75,34 +102,46 @@ class WarungAbbajonDB extends Dexie {
   constructor() {
     super('warung_abbajon_db');
 
-    /**
-     * Skema Data Inti (PRD Bagian 5):
-     * - menus: id, name, category (mie_ayam | bakso | minuman), price, is_active, sort_order, created_at, updated_at, sync_status
-     * - toppings: id, name, price, is_active, sort_order, created_at, updated_at, sync_status
-     * - transactions: id, order_type (dine_in | takeaway), payment_method (cash | qris | ojol),
-     *     total_amount, cash_received, change_amount, status (completed | voided), void_reason,
-     *     cashier_id, created_at, updated_at, sync_status
-     * - transaction_items: id, transaction_id, menu_id, menu_name, base_price, toppings_json,
-     *     qty, subtotal, created_at, updated_at, sync_status
-     * - expenses: id, item_name, category (bahan | operasional | prive | kasbon), amount,
-     *     source (laci | transfer), notes, created_at, updated_at, sync_status
-     * - daily_closings: id, date, opening_cash, expected_cash, actual_cash, discrepancy,
-     *     total_sales, total_expenses, net_cash, created_at, updated_at, sync_status
-     * - expense_templates: id, name, default_category, is_active, sort_order, created_at, updated_at, sync_status
-     */
+    // Versi 1 — Pondasi MVP (Tahap 1-4)
     this.version(1).stores({
-      menus: 'id, name, category, price, is_active, sort_order, created_at, updated_at, sync_status',
-      toppings: 'id, name, price, is_active, sort_order, created_at, updated_at, sync_status',
+      menus:
+        'id, name, category, price, is_active, sort_order, created_at, updated_at, sync_status',
+      toppings:
+        'id, name, price, is_active, sort_order, created_at, updated_at, sync_status',
       transactions:
         'id, order_type, payment_method, total_amount, status, cashier_id, created_at, updated_at, sync_status',
       transaction_items:
         'id, transaction_id, menu_id, created_at, updated_at, sync_status',
       expenses:
         'id, item_name, category, amount, source, created_at, updated_at, sync_status',
-      daily_closings:
-        'id, date, created_at, updated_at, sync_status',
+      daily_closings: 'id, date, created_at, updated_at, sync_status',
       expense_templates:
         'id, name, default_category, is_active, sort_order, created_at, updated_at, sync_status',
+    });
+
+    // Versi 2 — Tahap 5: Karyawan, Absensi 1-Ketuk, Buku Kasbon & Penggajian
+    this.version(2).stores({
+      menus:
+        'id, name, category, price, is_active, sort_order, created_at, updated_at, sync_status',
+      toppings:
+        'id, name, price, is_active, sort_order, created_at, updated_at, sync_status',
+      transactions:
+        'id, order_type, payment_method, total_amount, status, cashier_id, created_at, updated_at, sync_status',
+      transaction_items:
+        'id, transaction_id, menu_id, created_at, updated_at, sync_status',
+      expenses:
+        'id, item_name, category, amount, source, created_at, updated_at, sync_status',
+      daily_closings: 'id, date, created_at, updated_at, sync_status',
+      expense_templates:
+        'id, name, default_category, is_active, sort_order, created_at, updated_at, sync_status',
+      employees:
+        'id, name, position, pay_type, is_active, created_at, updated_at, sync_status',
+      attendances:
+        'id, employee_id, date, [employee_id+date], status, created_at, updated_at, sync_status',
+      kasbons:
+        'id, borrower_type, employee_id, status, source, created_at, updated_at, sync_status',
+      payrolls:
+        'id, employee_id, period_start, period_end, created_at, updated_at, sync_status',
     });
 
     // Otomatis isi UUID v4, created_at, updated_at, dan sync_status pada semua tabel operasional
@@ -130,7 +169,6 @@ class WarungAbbajonDB extends Dexie {
         const patch = {
           updated_at: new Date().toISOString(),
         };
-        // Jika pembaruan bukan untuk menandai status sinkronisasi, tandai pending agar dikirim ke cloud
         if (!Object.prototype.hasOwnProperty.call(modifications, 'sync_status')) {
           patch.sync_status = SYNC_STATUS.PENDING;
         }
@@ -165,6 +203,9 @@ export async function getLocalDatabaseSummary() {
     transactions,
     expenses,
     dailyClosings,
+    employees,
+    kasbonsUnpaid,
+    payrolls,
     pendingSync,
   ] = await Promise.all([
     db.menus.count(),
@@ -173,6 +214,9 @@ export async function getLocalDatabaseSummary() {
     db.transactions.count(),
     db.expenses.count(),
     db.daily_closings.count(),
+    db.employees.count(),
+    db.kasbons.where('status').equals(KASBON_STATUS.BELUM_LUNAS).count(),
+    db.payrolls.count(),
     countPendingSyncRecords(),
   ]);
 
@@ -183,6 +227,9 @@ export async function getLocalDatabaseSummary() {
     transactions,
     expenses,
     dailyClosings,
+    employees,
+    kasbonsUnpaid,
+    payrolls,
     pendingSync,
   };
 }

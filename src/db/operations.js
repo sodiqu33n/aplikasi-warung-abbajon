@@ -3,6 +3,8 @@ import {
   createOperationalRecord,
   EXPENSE_CATEGORIES,
   EXPENSE_SOURCES,
+  KASBON_BORROWER_TYPES,
+  KASBON_STATUS,
   ORDER_TYPES,
   PAYMENT_METHODS,
   SYNC_STATUS,
@@ -125,6 +127,7 @@ export async function saveTransaction({
 
 /**
  * Menyimpan catatan belanja pasar / pengeluaran warung ke tabel expenses di Dexie.js.
+ * Jika kategori 'kasbon', otomatis juga membuat entri di Buku Kasbon (tabel kasbons).
  */
 export async function saveExpense({
   itemName,
@@ -132,6 +135,8 @@ export async function saveExpense({
   amount,
   source = EXPENSE_SOURCES.LACI,
   kasbonName = '',
+  kasbonBorrowerType = KASBON_BORROWER_TYPES.PELANGGAN,
+  kasbonEmployeeId = null,
   notes = '',
 }) {
   const cleanName = String(itemName || '').trim();
@@ -164,6 +169,32 @@ export async function saveExpense({
     notes: combinedNotes,
     sync_status: SYNC_STATUS.PENDING,
   });
+
+  if (category === EXPENSE_CATEGORIES.KASBON) {
+    const kasbonRecord = createOperationalRecord({
+      borrower_type: kasbonBorrowerType,
+      employee_id:
+        kasbonBorrowerType === KASBON_BORROWER_TYPES.KARYAWAN
+          ? kasbonEmployeeId || null
+          : null,
+      borrower_name: cleanKasbonName,
+      amount: cleanAmount,
+      paid_amount: 0,
+      status: KASBON_STATUS.BELUM_LUNAS,
+      source,
+      repayment_source: null,
+      expense_id: expenseRecord.id,
+      notes: cleanNotes,
+      paid_at: null,
+      sync_status: SYNC_STATUS.PENDING,
+    });
+
+    await db.transaction('rw', [db.expenses, db.kasbons], async () => {
+      await db.expenses.add(expenseRecord);
+      await db.kasbons.add(kasbonRecord);
+    });
+    return expenseRecord;
+  }
 
   await db.expenses.add(expenseRecord);
   return expenseRecord;
@@ -216,9 +247,10 @@ export async function getTodayExpenses(referenceDate = new Date()) {
  * Menghitung ringkasan keuangan harian secara live dari IndexedDB.
  */
 export async function getTodaySummary(referenceDate = new Date()) {
-  const [allTransactions, allExpenses] = await Promise.all([
+  const [allTransactions, allExpenses, allKasbons] = await Promise.all([
     db.transactions.toArray(),
     db.expenses.toArray(),
+    db.kasbons.toArray(),
   ]);
 
   const todayAllTx = allTransactions.filter((tx) =>
@@ -290,6 +322,15 @@ export async function getTodaySummary(referenceDate = new Date()) {
   const warungExpenses = totalExpenses - priveExpenses;
   const netCash = totalSales - warungExpenses;
 
+  const laciKasbonRepayments = allKasbons
+    .filter(
+      (k) =>
+        k.status === KASBON_STATUS.LUNAS &&
+        k.repayment_source === EXPENSE_SOURCES.LACI &&
+        isSameLocalDay(k.paid_at, referenceDate)
+    )
+    .reduce((sum, k) => sum + (Number(k.paid_amount || k.amount) || 0), 0);
+
   return {
     transactionCount: todayCompletedTx.length,
     voidedCount: todayVoidedTx.length,
@@ -307,6 +348,7 @@ export async function getTodaySummary(referenceDate = new Date()) {
     operasionalExpenses,
     priveExpenses,
     kasbonExpenses,
+    laciKasbonRepayments,
     warungExpenses,
     netCash,
   };
