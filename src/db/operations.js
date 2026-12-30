@@ -584,6 +584,8 @@ export async function upsertMenuItem({
   name,
   category,
   price,
+  icon = '',
+  image_url = '',
   is_active = true,
 }) {
   const cleanName = String(name || '').trim();
@@ -595,6 +597,8 @@ export async function upsertMenuItem({
       name: cleanName,
       category,
       price: cleanPrice,
+      icon: String(icon || ''),
+      image_url: String(image_url || ''),
       is_active: Boolean(is_active),
       updated_at: new Date().toISOString(),
       sync_status: SYNC_STATUS.PENDING,
@@ -602,17 +606,25 @@ export async function upsertMenuItem({
     return db.menus.get(id);
   }
 
-  const count = await db.menus.count();
+  const all = await db.menus.toArray();
+  const maxOrder = all.reduce((m, r) => Math.max(m, Number(r.sort_order) || 0), 0);
   const record = createOperationalRecord({
     name: cleanName,
     category,
     price: cleanPrice,
+    icon: String(icon || ''),
+    image_url: String(image_url || ''),
     is_active: Boolean(is_active),
-    sort_order: count + 1,
+    sort_order: maxOrder + 1,
     sync_status: SYNC_STATUS.PENDING,
   });
   await db.menus.add(record);
   return record;
+}
+
+export async function deleteMenuItem(id) {
+  if (!id) return;
+  await db.menus.delete(id);
 }
 
 /**
@@ -639,16 +651,22 @@ export async function upsertToppingItem({
     return db.toppings.get(id);
   }
 
-  const count = await db.toppings.count();
+  const all = await db.toppings.toArray();
+  const maxOrder = all.reduce((m, r) => Math.max(m, Number(r.sort_order) || 0), 0);
   const record = createOperationalRecord({
     name: cleanName,
     price: cleanPrice,
     is_active: Boolean(is_active),
-    sort_order: count + 1,
+    sort_order: maxOrder + 1,
     sync_status: SYNC_STATUS.PENDING,
   });
   await db.toppings.add(record);
   return record;
+}
+
+export async function deleteToppingItem(id) {
+  if (!id) return;
+  await db.toppings.delete(id);
 }
 
 /**
@@ -658,6 +676,8 @@ export async function upsertExpenseTemplateItem({
   id,
   name,
   default_category = EXPENSE_CATEGORIES.BAHAN,
+  icon = '',
+  image_url = '',
   is_active = true,
 }) {
   const cleanName = String(name || '').trim();
@@ -667,6 +687,8 @@ export async function upsertExpenseTemplateItem({
     await db.expense_templates.update(id, {
       name: cleanName,
       default_category,
+      icon: String(icon || ''),
+      image_url: String(image_url || ''),
       is_active: Boolean(is_active),
       updated_at: new Date().toISOString(),
       sync_status: SYNC_STATUS.PENDING,
@@ -674,14 +696,124 @@ export async function upsertExpenseTemplateItem({
     return db.expense_templates.get(id);
   }
 
-  const count = await db.expense_templates.count();
+  const all = await db.expense_templates.toArray();
+  const maxOrder = all.reduce((m, r) => Math.max(m, Number(r.sort_order) || 0), 0);
   const record = createOperationalRecord({
     name: cleanName,
     default_category,
+    icon: String(icon || ''),
+    image_url: String(image_url || ''),
     is_active: Boolean(is_active),
-    sort_order: count + 1,
+    sort_order: maxOrder + 1,
     sync_status: SYNC_STATUS.PENDING,
   });
   await db.expense_templates.add(record);
   return record;
+}
+
+export async function deleteExpenseTemplateItem(id) {
+  if (!id) return;
+  await db.expense_templates.delete(id);
+}
+
+/**
+ * Menukar urutan tampil dua item pada tabel master (menus / toppings / expense_templates).
+ */
+export async function swapMasterSortOrder(tableName, itemA, itemB) {
+  if (!itemA || !itemB) return;
+  const table = db.table(tableName);
+  const orderA = Number(itemA.sort_order) || 0;
+  const orderB = Number(itemB.sort_order) || 0;
+  const finalA = orderA === orderB ? orderB + 1 : orderB;
+  const finalB = orderA === orderB ? orderA : orderA;
+  const now = new Date().toISOString();
+
+  await db.transaction('rw', table, async () => {
+    await table.update(itemA.id, {
+      sort_order: finalA,
+      updated_at: now,
+      sync_status: SYNC_STATUS.PENDING,
+    });
+    await table.update(itemB.id, {
+      sort_order: finalB,
+      updated_at: now,
+      sync_status: SYNC_STATUS.PENDING,
+    });
+  });
+}
+
+/**
+ * Mengubah catatan belanja (khusus Pemilik).
+ */
+export async function updateExpenseItem({
+  id,
+  itemName,
+  category,
+  amount,
+  source,
+  qtyNote = '',
+  receiptPhoto = '',
+  notes = '',
+}) {
+  const cleanName = String(itemName || '').trim();
+  const cleanAmount = Math.round(Number(amount) || 0);
+  if (!id) throw new Error('Catatan belanja tidak ditemukan.');
+  if (!cleanName) throw new Error('Nama barang wajib diisi.');
+  if (cleanAmount <= 0) throw new Error('Nominal belanja harus lebih dari Rp 0.');
+
+  const cleanQtyNote = String(qtyNote || '').trim();
+  const cleanNotes = String(notes || '').trim();
+
+  await db.expenses.update(id, {
+    item_name: cleanName,
+    category,
+    amount: cleanAmount,
+    source,
+    qty_note: cleanQtyNote,
+    receipt_photo: receiptPhoto || '',
+    notes: cleanNotes,
+    updated_at: new Date().toISOString(),
+    sync_status: SYNC_STATUS.PENDING,
+  });
+
+  return db.expenses.get(id);
+}
+
+/**
+ * Menghapus catatan belanja secara permanen (khusus Pemilik).
+ */
+export async function deleteExpenseItem(id) {
+  if (!id) return;
+  await db.expenses.delete(id);
+}
+
+/**
+ * Mengambil riwayat belanja berdasarkan filter periode ('today' | '7days' | 'month' | 'all').
+ */
+export async function getExpensesByPeriod(period = 'today', referenceDate = new Date()) {
+  const all = await db.expenses.toArray();
+  const sorted = all.sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
+  if (period === 'all') return sorted;
+
+  const todayKey = getLocalDateKey(referenceDate);
+  if (period === 'today') {
+    return sorted.filter((exp) => isSameLocalDay(exp.created_at, referenceDate));
+  }
+
+  let minKey = todayKey;
+  if (period === '7days') {
+    const d = new Date(referenceDate);
+    d.setDate(d.getDate() - 6);
+    minKey = getLocalDateKey(d);
+  } else if (period === 'month') {
+    minKey = getLocalDateKey(
+      new Date(referenceDate.getFullYear(), referenceDate.getMonth(), 1)
+    );
+  }
+
+  return sorted.filter((exp) => {
+    const d = new Date(exp.created_at);
+    if (Number.isNaN(d.getTime())) return false;
+    return getLocalDateKey(d) >= minKey;
+  });
 }

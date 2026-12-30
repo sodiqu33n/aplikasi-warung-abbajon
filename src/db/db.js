@@ -97,6 +97,7 @@ export const OPERATIONAL_TABLES = Object.freeze([
   'other_incomes',
   'wallet_transfers',
   'recurring_bills',
+  'warung_holidays',
 ]);
 
 /**
@@ -188,6 +189,39 @@ class WarungAbbajonDB extends Dexie {
         'id, from_wallet, to_wallet, created_at, updated_at, sync_status',
       recurring_bills:
         'id, due_day, is_active, created_at, updated_at, sync_status',
+      open_bills: 'id, label, created_at, updated_at',
+    });
+
+    // Versi 4 — Tahap 8: Warung Libur (default Senin) + Foto/Ikon Menu & Belanja
+    this.version(4).stores({
+      menus:
+        'id, name, category, price, is_active, sort_order, created_at, updated_at, sync_status',
+      toppings:
+        'id, name, price, is_active, sort_order, created_at, updated_at, sync_status',
+      transactions:
+        'id, order_type, payment_method, total_amount, status, cashier_id, created_at, updated_at, sync_status',
+      transaction_items:
+        'id, transaction_id, menu_id, created_at, updated_at, sync_status',
+      expenses:
+        'id, item_name, category, amount, source, created_at, updated_at, sync_status',
+      daily_closings: 'id, date, created_at, updated_at, sync_status',
+      expense_templates:
+        'id, name, default_category, is_active, sort_order, created_at, updated_at, sync_status',
+      employees:
+        'id, name, position, pay_type, is_active, created_at, updated_at, sync_status',
+      attendances:
+        'id, employee_id, date, [employee_id+date], status, created_at, updated_at, sync_status',
+      kasbons:
+        'id, borrower_type, employee_id, status, source, created_at, updated_at, sync_status',
+      payrolls:
+        'id, employee_id, period_start, period_end, created_at, updated_at, sync_status',
+      other_incomes:
+        'id, category, source, created_at, updated_at, sync_status',
+      wallet_transfers:
+        'id, from_wallet, to_wallet, created_at, updated_at, sync_status',
+      recurring_bills:
+        'id, due_day, is_active, created_at, updated_at, sync_status',
+      warung_holidays: 'id, date, is_closed, created_at, updated_at, sync_status',
       open_bills: 'id, label, created_at, updated_at',
     });
 

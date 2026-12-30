@@ -7,13 +7,17 @@ import {
   Lock,
   LogIn,
   Mail,
+  Moon,
   ShieldCheck,
   Store,
+  Sun,
 } from 'lucide-react';
 import { useAuth, USER_ROLES } from '../contexts/AuthContext';
+import { useTheme } from '../contexts/ThemeContext';
 
 export function LoginPage() {
   const { isSupabaseConfigured, loginWithEmail, loginAsDemoRole } = useAuth();
+  const { isDark, toggleLightDark } = useTheme();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -35,7 +39,20 @@ export function LoginPage() {
 
   return (
     <div className="min-h-dvh w-full bg-[#ebe6df]">
-      <div className="mx-auto flex min-h-dvh w-full max-w-[430px] flex-col justify-between bg-[#FFFBF5] px-5 py-8 shadow-2xl shadow-stone-900/10 sm:border-x sm:border-stone-300/70">
+      <div className="relative mx-auto flex min-h-dvh w-full max-w-[430px] flex-col justify-between bg-[#FFFBF5] px-5 py-8 shadow-2xl shadow-stone-900/10 sm:border-x sm:border-stone-300/70">
+        <button
+          type="button"
+          onClick={toggleLightDark}
+          aria-label={isDark ? 'Ganti ke Mode Terang' : 'Ganti ke Mode Gelap'}
+          className="absolute right-4 top-4 flex h-11 w-11 items-center justify-center rounded-xl border border-stone-200 bg-white text-stone-700 shadow-xs transition active:scale-95"
+        >
+          {isDark ? (
+            <Sun className="h-5 w-5 text-amber-400" />
+          ) : (
+            <Moon className="h-5 w-5" />
+          )}
+        </button>
+
         <div className="space-y-6">
           {/* Header Identitas Warung */}
           <div className="flex flex-col items-center text-center">

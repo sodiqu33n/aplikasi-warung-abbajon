@@ -120,7 +120,7 @@ async function pushPendingTable(tableName, onConflictColumn = 'id') {
 export async function pullMasterDataFromCloud({ replaceLocal = false } = {}) {
   if (!isSupabaseConfigured || !supabase) return 0;
 
-  const [menusRes, toppingsRes, templatesRes, employeesRes, kasbonsRes] =
+  const [menusRes, toppingsRes, templatesRes, employeesRes, kasbonsRes, holidaysRes] =
     await Promise.all([
       supabase.from('menus').select('*').order('sort_order', { ascending: true }),
       supabase
@@ -137,6 +137,11 @@ export async function pullMasterDataFromCloud({ replaceLocal = false } = {}) {
         .select('*')
         .order('created_at', { ascending: false })
         .limit(100),
+      supabase
+        .from('warung_holidays')
+        .select('*')
+        .order('date', { ascending: false })
+        .limit(120),
     ]);
 
   if (menusRes.error) throw new Error(`Gagal tarik menu: ${menusRes.error.message}`);
@@ -148,15 +153,23 @@ export async function pullMasterDataFromCloud({ replaceLocal = false } = {}) {
       `Gagal tarik template belanja: ${templatesRes.error.message}`
     );
   }
-  // Tabel Tahap 5 opsional jika pengguna belum menjalankan migrasi Tahap 5 di Supabase
+  // Tabel Tahap 5–8 opsional bila migrasi SQL belum dijalankan di Supabase
   const hasEmployeesData = !employeesRes.error && Array.isArray(employeesRes.data);
   const hasKasbonsData = !kasbonsRes.error && Array.isArray(kasbonsRes.data);
+  const hasHolidaysData = !holidaysRes.error && Array.isArray(holidaysRes.data);
 
   let pulled = 0;
 
   await db.transaction(
     'rw',
-    [db.menus, db.toppings, db.expense_templates, db.employees, db.kasbons],
+    [
+      db.menus,
+      db.toppings,
+      db.expense_templates,
+      db.employees,
+      db.kasbons,
+      db.warung_holidays,
+    ],
     async () => {
       if (Array.isArray(menusRes.data) && menusRes.data.length > 0) {
         const syncedMenus = menusRes.data.map((row) => ({
@@ -205,6 +218,15 @@ export async function pullMasterDataFromCloud({ replaceLocal = false } = {}) {
         }));
         await db.kasbons.bulkPut(syncedKasbons);
         pulled += syncedKasbons.length;
+      }
+
+      if (hasHolidaysData && holidaysRes.data.length > 0) {
+        const syncedHolidays = holidaysRes.data.map((row) => ({
+          ...row,
+          sync_status: SYNC_STATUS.SYNCED,
+        }));
+        await db.warung_holidays.bulkPut(syncedHolidays);
+        pulled += syncedHolidays.length;
       }
     }
   );
@@ -274,6 +296,7 @@ export async function syncNow({ role = 'kasir' } = {}) {
     pushedCount += await pushPendingTable('attendances', 'id');
     pushedCount += await pushPendingTable('kasbons', 'id');
     pushedCount += await pushPendingTable('other_incomes', 'id');
+    pushedCount += await pushPendingTable('warung_holidays', 'id');
 
     if (role === 'pemilik') {
       pushedCount += await pushPendingTable('payrolls', 'id');
@@ -317,6 +340,24 @@ export async function syncNow({ role = 'kasir' } = {}) {
       lastMessage: message,
     });
     return { ok: false, reason: 'error', message };
+  }
+}
+
+/**
+ * Menghapus 1 record di cloud Supabase (dipakai saat Pemilik menghapus menu/topping/belanja).
+ */
+export async function deleteCloudRecord(tableName, id) {
+  if (!isSupabaseConfigured || !supabase || !id) return false;
+  if (typeof navigator !== 'undefined' && !navigator.onLine) return false;
+  try {
+    const {
+      data: { session },
+    } = await supabase.auth.getSession();
+    if (!session) return false;
+    const { error } = await supabase.from(tableName).delete().eq('id', id);
+    return !error;
+  } catch {
+    return false;
   }
 }
 

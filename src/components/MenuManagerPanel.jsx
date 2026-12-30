@@ -1,22 +1,40 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import {
+  ArrowDown,
+  ArrowUp,
+  Camera,
   CheckCircle2,
+  Copy,
   Pencil,
   Plus,
+  Search,
   ShoppingBasket,
   Soup,
+  Trash2,
   UtensilsCrossed,
   X,
 } from 'lucide-react';
 import { db, EXPENSE_CATEGORIES, MENU_CATEGORIES } from '../db/db';
 import {
+  deleteExpenseTemplateItem,
+  deleteMenuItem,
+  deleteToppingItem,
+  swapMasterSortOrder,
   upsertExpenseTemplateItem,
   upsertMenuItem,
   upsertToppingItem,
 } from '../db/operations';
 import { useSync } from '../hooks/useSync';
+import { deleteCloudRecord } from '../lib/sync';
 import { formatRupiah } from '../utils/format';
+import {
+  getMenuIcon,
+  getTemplateIcon,
+  MENU_ICON_PRESETS,
+  TEMPLATE_ICON_PRESETS,
+} from '../utils/icons';
+import { compressThumbnailImage } from '../utils/imageCompress';
 
 const SECTION_TABS = [
   { id: 'menus', label: 'Menu', Icon: UtensilsCrossed },
@@ -33,11 +51,16 @@ const CATEGORY_LABELS = {
 export function MenuManagerPanel() {
   const { triggerSync } = useSync();
   const [section, setSection] = useState('menus');
+  const [searchQuery, setSearchQuery] = useState('');
   const [editingId, setEditingId] = useState(null);
   const [nameInput, setNameInput] = useState('');
   const [categoryInput, setCategoryInput] = useState(MENU_CATEGORIES.MIE_AYAM);
   const [priceInput, setPriceInput] = useState('');
+  const [iconInput, setIconInput] = useState('');
+  const [imageUrlInput, setImageUrlInput] = useState('');
   const [isActiveInput, setIsActiveInput] = useState(true);
+  const [isCompressing, setIsCompressing] = useState(false);
+  const [deleteConfirmId, setDeleteConfirmId] = useState(null);
   const [feedback, setFeedback] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
   const [isSaving, setIsSaving] = useState(false);
@@ -63,12 +86,16 @@ export function MenuManagerPanel() {
     setNameInput('');
     setCategoryInput(MENU_CATEGORIES.MIE_AYAM);
     setPriceInput('');
+    setIconInput('');
+    setImageUrlInput('');
     setIsActiveInput(true);
     setErrorMsg('');
   };
 
   const switchSection = (nextSection) => {
     setSection(nextSection);
+    setSearchQuery('');
+    setDeleteConfirmId(null);
     resetForm();
     setFeedback('');
   };
@@ -78,9 +105,28 @@ export function MenuManagerPanel() {
     setNameInput(item.name || '');
     setCategoryInput(item.category || MENU_CATEGORIES.MIE_AYAM);
     setPriceInput(item.price !== undefined ? String(item.price) : '');
+    setIconInput(item.icon || '');
+    setImageUrlInput(item.image_url || '');
     setIsActiveInput(item.is_active !== false);
+    setDeleteConfirmId(null);
     setErrorMsg('');
     setFeedback('');
+  };
+
+  const handlePickPhoto = async (event) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    setErrorMsg('');
+    try {
+      setIsCompressing(true);
+      const dataUrl = await compressThumbnailImage(file);
+      setImageUrlInput(dataUrl);
+    } catch (err) {
+      setErrorMsg(err?.message || 'Gagal memproses foto.');
+    } finally {
+      setIsCompressing(false);
+    }
   };
 
   const handleSave = async (event) => {
@@ -97,6 +143,8 @@ export function MenuManagerPanel() {
           name: nameInput,
           category: categoryInput,
           price: numericPrice,
+          icon: iconInput,
+          image_url: imageUrlInput,
           is_active: isActiveInput,
         });
         setFeedback(
@@ -121,6 +169,8 @@ export function MenuManagerPanel() {
           id: editingId,
           name: nameInput,
           default_category: EXPENSE_CATEGORIES.BAHAN,
+          icon: iconInput,
+          image_url: imageUrlInput,
           is_active: isActiveInput,
         });
         setFeedback(
@@ -131,13 +181,43 @@ export function MenuManagerPanel() {
       }
 
       resetForm();
-      // Coba sinkron otomatis di latar belakang agar langsung turun ke HP kasir bila online
       triggerSync();
     } catch (error) {
       setErrorMsg(error?.message || 'Gagal menyimpan perubahan.');
     } finally {
       setIsSaving(false);
     }
+  };
+
+  const handleDuplicateMenu = async (item) => {
+    setErrorMsg('');
+    await upsertMenuItem({
+      name: `${item.name} (Salinan)`,
+      category: item.category,
+      price: item.price,
+      icon: item.icon || '',
+      image_url: item.image_url || '',
+      is_active: true,
+    });
+    setFeedback(`Menu "${item.name}" berhasil diduplikat.`);
+    triggerSync();
+  };
+
+  const handleDeleteItem = async (item) => {
+    setErrorMsg('');
+    if (section === 'menus') {
+      await deleteMenuItem(item.id);
+      await deleteCloudRecord('menus', item.id);
+    } else if (section === 'toppings') {
+      await deleteToppingItem(item.id);
+      await deleteCloudRecord('toppings', item.id);
+    } else {
+      await deleteExpenseTemplateItem(item.id);
+      await deleteCloudRecord('expense_templates', item.id);
+    }
+    if (editingId === item.id) resetForm();
+    setDeleteConfirmId(null);
+    setFeedback(`"${item.name}" berhasil dihapus.`);
   };
 
   const handleToggleActive = async (item) => {
@@ -152,14 +232,30 @@ export function MenuManagerPanel() {
     triggerSync();
   };
 
-  const activeList =
+  const rawList =
     section === 'menus'
       ? menus
       : section === 'toppings'
         ? toppings
         : templates;
 
+  const filteredList = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return rawList;
+    return rawList.filter((item) =>
+      String(item.name || '').toLowerCase().includes(q)
+    );
+  }, [rawList, searchQuery]);
+
   const numericPrice = Number(String(priceInput).replace(/\D/g, '')) || 0;
+  const iconPresets =
+    section === 'menus' ? MENU_ICON_PRESETS : TEMPLATE_ICON_PRESETS;
+  const tableNameForOrder =
+    section === 'menus'
+      ? 'menus'
+      : section === 'toppings'
+        ? 'toppings'
+        : 'expense_templates';
 
   return (
     <div className="space-y-4">
@@ -205,7 +301,7 @@ export function MenuManagerPanel() {
         </div>
       )}
 
-      {/* Form Tambah / Edit */}
+      {/* Form Tambah / Edit (Lengkap dengan Foto & Ikon) */}
       <form
         onSubmit={handleSave}
         className="space-y-3 rounded-2xl border border-orange-200/80 bg-white p-4 shadow-xs"
@@ -270,7 +366,7 @@ export function MenuManagerPanel() {
                   key={catId}
                   type="button"
                   onClick={() => setCategoryInput(catId)}
-                  className={`min-h-[48px] rounded-xl border text-xs font-bold transition ${
+                  className={`min-h-[46px] rounded-xl border text-xs font-bold transition ${
                     categoryInput === catId
                       ? 'border-[#9A3412] bg-orange-100 text-[#9A3412]'
                       : 'border-stone-200 bg-stone-50 text-stone-700'
@@ -314,6 +410,70 @@ export function MenuManagerPanel() {
           </div>
         )}
 
+        {/* Pilihan Ikon & Foto Thumbnail (untuk Menu & Template Belanja) */}
+        {section !== 'toppings' && (
+          <div className="space-y-2 rounded-xl border border-stone-200 bg-stone-50/70 p-3">
+            <p className="text-xs font-bold text-stone-700">
+              Ikon atau Foto (Tampil di Layar{' '}
+              {section === 'menus' ? 'Kasir' : 'Belanja'})
+            </p>
+            <div className="flex flex-wrap gap-1.5">
+              {iconPresets.map((emoji) => (
+                <button
+                  key={emoji}
+                  type="button"
+                  onClick={() => setIconInput(emoji)}
+                  className={`flex h-10 w-10 items-center justify-center rounded-xl border text-lg transition active:scale-95 ${
+                    iconInput === emoji
+                      ? 'border-[#9A3412] bg-orange-100 shadow-xs'
+                      : 'border-stone-200 bg-white'
+                  }`}
+                >
+                  {emoji}
+                </button>
+              ))}
+            </div>
+
+            {imageUrlInput ? (
+              <div className="flex items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50/80 p-2">
+                <div className="flex items-center gap-2">
+                  <img
+                    src={imageUrlInput}
+                    alt="Foto item"
+                    className="h-11 w-11 rounded-lg border border-stone-200 object-cover"
+                  />
+                  <span className="text-xs font-bold text-emerald-900">
+                    Foto thumbnail siap dipakai
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setImageUrlInput('')}
+                  aria-label="Hapus foto item"
+                  className="flex h-9 w-9 items-center justify-center rounded-lg bg-white text-rose-600"
+                >
+                  <Trash2 className="h-4 w-4" />
+                </button>
+              </div>
+            ) : (
+              <label className="flex min-h-[44px] cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-dashed border-stone-300 bg-white px-3 text-xs font-bold text-stone-700 hover:border-[#9A3412] hover:text-[#9A3412]">
+                <Camera className="h-4 w-4" />
+                <span>
+                  {isCompressing
+                    ? 'Mengompres foto...'
+                    : 'Atau Unggah / Foto Asli (Ringan)'}
+                </span>
+                <input
+                  type="file"
+                  accept="image/*"
+                  onChange={handlePickPhoto}
+                  className="hidden"
+                />
+              </label>
+            )}
+          </div>
+        )}
+
         {errorMsg && (
           <p className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-bold text-rose-800">
             {errorMsg}
@@ -336,67 +496,185 @@ export function MenuManagerPanel() {
         </button>
       </form>
 
-      {/* Daftar Item */}
-      <div className="space-y-2">
+      {/* Pencarian & Daftar Item */}
+      <div className="space-y-2.5">
+        <div className="relative">
+          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-stone-400" />
+          <input
+            type="text"
+            placeholder="Cari nama di daftar..."
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            className="min-h-[44px] w-full rounded-xl border border-stone-200 bg-white pl-9 pr-3 text-xs font-semibold text-stone-900 outline-none focus:border-[#9A3412]"
+          />
+        </div>
+
         <p className="text-xs font-bold text-stone-600">
-          Daftar Tersimpan ({activeList.length}) — perubahan otomatis turun ke
+          Daftar Tersimpan ({filteredList.length}) — perubahan otomatis turun ke
           HP kasir saat sinkron
         </p>
 
-        {activeList.map((item) => {
+        {filteredList.map((item, idx) => {
           const isActive = item.is_active !== false;
+          const isConfirmingDelete = deleteConfirmId === item.id;
+          const canReorder = !searchQuery.trim();
+          const displayIcon =
+            section === 'menus'
+              ? getMenuIcon(item)
+              : section === 'templates'
+                ? getTemplateIcon(item)
+                : '';
+
           return (
             <div
               key={item.id}
-              className={`flex items-center justify-between gap-2 rounded-2xl border p-3 shadow-xs ${
+              className={`rounded-2xl border p-3 shadow-xs ${
                 isActive
                   ? 'border-stone-200 bg-white'
                   : 'border-stone-200 bg-stone-100/80 opacity-70'
               }`}
             >
-              <div className="min-w-0">
-                <p className="truncate text-sm font-extrabold text-stone-900">
-                  {item.name}
-                </p>
-                <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs">
-                  {section === 'menus' && (
-                    <span className="rounded-full bg-orange-100 px-2 py-0.5 text-[10px] font-bold text-[#9A3412]">
-                      {CATEGORY_LABELS[item.category] || item.category}
-                    </span>
-                  )}
-                  {section !== 'templates' && (
-                    <span className="font-bold text-[#9A3412]">
-                      {formatRupiah(item.price)}
-                    </span>
-                  )}
-                  {!isActive && (
-                    <span className="rounded-full bg-stone-200 px-2 py-0.5 text-[10px] font-bold text-stone-600">
-                      Nonaktif
-                    </span>
-                  )}
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex min-w-0 items-center gap-2.5">
+                  {section !== 'toppings' &&
+                    (item.image_url ? (
+                      <img
+                        src={item.image_url}
+                        alt={item.name}
+                        className="h-11 w-11 shrink-0 rounded-xl border border-stone-200 object-cover"
+                      />
+                    ) : (
+                      <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-orange-50 text-xl">
+                        {displayIcon}
+                      </span>
+                    ))}
+
+                  <div className="min-w-0">
+                    <p className="truncate text-sm font-extrabold text-stone-900">
+                      {item.name}
+                    </p>
+                    <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs">
+                      {section === 'menus' && (
+                        <span className="rounded-full bg-orange-100 px-2 py-0.5 text-[10px] font-bold text-[#9A3412]">
+                          {CATEGORY_LABELS[item.category] || item.category}
+                        </span>
+                      )}
+                      {section !== 'templates' && (
+                        <span className="font-bold text-[#9A3412]">
+                          {formatRupiah(item.price)}
+                        </span>
+                      )}
+                      {!isActive && (
+                        <span className="rounded-full bg-stone-200 px-2 py-0.5 text-[10px] font-bold text-stone-600">
+                          Nonaktif
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Aksi cepat: Aktif/Nonaktif & Edit */}
+                <div className="flex shrink-0 items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => handleToggleActive(item)}
+                    className={`min-h-[40px] rounded-xl border px-2 text-[11px] font-bold transition active:scale-95 ${
+                      isActive
+                        ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                        : 'border-stone-300 bg-white text-stone-600'
+                    }`}
+                  >
+                    {isActive ? 'Aktif' : 'Aktifkan'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => startEdit(item)}
+                    aria-label={`Ubah ${item.name}`}
+                    className="flex h-10 w-10 items-center justify-center rounded-xl border border-stone-200 bg-stone-50 text-stone-700 hover:bg-orange-50 hover:text-[#9A3412] active:scale-95"
+                  >
+                    <Pencil className="h-4 w-4" />
+                  </button>
                 </div>
               </div>
 
-              <div className="flex shrink-0 items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => handleToggleActive(item)}
-                  className={`min-h-[44px] rounded-xl border px-2.5 text-[11px] font-bold transition active:scale-95 ${
-                    isActive
-                      ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
-                      : 'border-stone-300 bg-white text-stone-600'
-                  }`}
-                >
-                  {isActive ? 'Aktif' : 'Aktifkan'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => startEdit(item)}
-                  aria-label={`Ubah ${item.name}`}
-                  className="flex h-11 w-11 items-center justify-center rounded-xl border border-stone-200 bg-stone-50 text-stone-700 hover:bg-orange-50 hover:text-[#9A3412] active:scale-95"
-                >
-                  <Pencil className="h-4 w-4" />
-                </button>
+              {/* Baris aksi CRUD tambahan: Urutkan, Duplikat, Hapus */}
+              <div className="mt-2.5 flex items-center justify-between gap-1.5 border-t border-stone-100 pt-2">
+                <div className="flex items-center gap-1">
+                  {canReorder && (
+                    <>
+                      <button
+                        type="button"
+                        disabled={idx === 0}
+                        aria-label={`Naikkan urutan ${item.name}`}
+                        onClick={async () => {
+                          await swapMasterSortOrder(
+                            tableNameForOrder,
+                            item,
+                            filteredList[idx - 1]
+                          );
+                          triggerSync();
+                        }}
+                        className="flex h-9 w-9 items-center justify-center rounded-lg border border-stone-200 bg-stone-50 text-stone-600 disabled:opacity-30"
+                      >
+                        <ArrowUp className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        disabled={idx === filteredList.length - 1}
+                        aria-label={`Turunkan urutan ${item.name}`}
+                        onClick={async () => {
+                          await swapMasterSortOrder(
+                            tableNameForOrder,
+                            item,
+                            filteredList[idx + 1]
+                          );
+                          triggerSync();
+                        }}
+                        className="flex h-9 w-9 items-center justify-center rounded-lg border border-stone-200 bg-stone-50 text-stone-600 disabled:opacity-30"
+                      >
+                        <ArrowDown className="h-3.5 w-3.5" />
+                      </button>
+                    </>
+                  )}
+                  {section === 'menus' && (
+                    <button
+                      type="button"
+                      onClick={() => handleDuplicateMenu(item)}
+                      className="inline-flex h-9 items-center gap-1 rounded-lg border border-stone-200 bg-stone-50 px-2.5 text-[11px] font-bold text-stone-700 hover:bg-stone-100"
+                    >
+                      <Copy className="h-3.5 w-3.5" />
+                      <span>Duplikat</span>
+                    </button>
+                  )}
+                </div>
+
+                {isConfirmingDelete ? (
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => setDeleteConfirmId(null)}
+                      className="h-9 rounded-lg border border-stone-200 bg-stone-50 px-2 text-[11px] font-bold text-stone-600"
+                    >
+                      Batal
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteItem(item)}
+                      className="h-9 rounded-lg bg-rose-600 px-2.5 text-[11px] font-extrabold text-white"
+                    >
+                      Yakin Hapus
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setDeleteConfirmId(item.id)}
+                    className="inline-flex h-9 items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2.5 text-[11px] font-bold text-rose-700 hover:bg-rose-100"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    <span>Hapus</span>
+                  </button>
+                )}
               </div>
             </div>
           );

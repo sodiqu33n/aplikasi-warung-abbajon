@@ -4,6 +4,7 @@ import {
   Ban,
   Bookmark,
   Boxes,
+  CalendarOff,
   CheckCircle2,
   Clock,
   Coffee,
@@ -11,6 +12,7 @@ import {
   Printer,
   ReceiptText,
   Soup,
+  Store,
   Trash2,
   Utensils,
   X,
@@ -35,6 +37,12 @@ import {
   saveOpenBill,
 } from '../db/financeOps';
 import {
+  getHolidayMap,
+  resolveDayHolidayStatus,
+  setDateHolidayStatus,
+} from '../db/holidayOps';
+import {
+  getLocalDateKey,
   getTodayTransactionsWithItems,
   saveTransaction,
   TAKEAWAY_FEE_AMOUNT,
@@ -42,6 +50,7 @@ import {
 } from '../db/operations';
 import { useSync } from '../hooks/useSync';
 import { formatJam, formatRupiah } from '../utils/format';
+import { getMenuIcon } from '../utils/icons';
 
 const CATEGORY_META = {
   [MENU_CATEGORIES.MIE_AYAM]: {
@@ -102,6 +111,9 @@ export function KasirPage() {
   const [activeOpenBill, setActiveOpenBill] = useState(null);
   const [receiptTx, setReceiptTx] = useState(null);
   const [isStockSheetOpen, setIsStockSheetOpen] = useState(false);
+  const [isHolidayModalOpen, setIsHolidayModalOpen] = useState(false);
+  const [holidayReason, setHolidayReason] = useState('');
+  const todayDateKey = getLocalDateKey();
 
   const menus = useLiveQuery(
     () => db.menus.orderBy('sort_order').toArray(),
@@ -122,6 +134,11 @@ export function KasirPage() {
   );
 
   const openBills = useLiveQuery(() => getAllOpenBills(), [], []);
+  const holidayMap = useLiveQuery(() => getHolidayMap(), [], {});
+  const todayHoliday = useMemo(
+    () => resolveDayHolidayStatus(todayDateKey, holidayMap),
+    [todayDateKey, holidayMap]
+  );
 
   const activeMenus = useMemo(
     () => menus.filter((item) => item.is_active !== false),
@@ -355,6 +372,43 @@ export function KasirPage() {
         </div>
       )}
 
+      {/* Banner Warung Libur Hari Ini (Default Senin / Libur Khusus) */}
+      {todayHoliday.isClosed && (
+        <div
+          role="status"
+          className="rounded-2xl border border-amber-300 bg-amber-50 p-3.5 text-amber-950 shadow-xs"
+        >
+          <div className="flex items-start justify-between gap-2">
+            <div className="flex items-start gap-2">
+              <CalendarOff className="mt-0.5 h-5 w-5 shrink-0 text-amber-700" />
+              <div className="text-xs leading-relaxed">
+                <p className="text-sm font-extrabold">Warung Sedang Libur</p>
+                <p className="mt-0.5">
+                  {todayHoliday.reason}. Tab Belanja tetap bisa dipakai jika ada
+                  belanja persiapan.
+                </p>
+              </div>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={async () => {
+              await setDateHolidayStatus({
+                dateKey: todayDateKey,
+                isClosed: false,
+                reason: 'Buka khusus hari ini',
+                markEmployeesOff: false,
+              });
+              triggerSync();
+            }}
+            className="mt-2.5 flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl bg-[#9A3412] px-3 text-xs font-extrabold text-white active:scale-[0.98]"
+          >
+            <Store className="h-4 w-4" />
+            <span>Buka Khusus &amp; Jualan Hari Ini</span>
+          </button>
+        </div>
+      )}
+
       {/* Kontrol Tipe Pesanan & Filter Kategori */}
       <section className="rounded-2xl border border-orange-200/80 bg-white p-3.5 shadow-xs">
         <div className="flex items-center justify-between gap-2">
@@ -364,15 +418,27 @@ export function KasirPage() {
           <div className="flex items-center gap-1.5">
             <button
               type="button"
+              onClick={() => {
+                setHolidayReason(todayHoliday.reason || '');
+                setIsHolidayModalOpen(true);
+              }}
+              className={`inline-flex min-h-[34px] items-center gap-1 rounded-full border px-2.5 text-[11px] font-bold ${
+                todayHoliday.isClosed
+                  ? 'border-amber-300 bg-amber-100 text-amber-950'
+                  : 'border-stone-200 bg-stone-50 text-stone-700 hover:border-amber-300'
+              }`}
+            >
+              <CalendarOff className="h-3.5 w-3.5" />
+              <span>{todayHoliday.isClosed ? 'Libur' : 'Libur?'}</span>
+            </button>
+            <button
+              type="button"
               onClick={() => setIsStockSheetOpen(true)}
               className="inline-flex min-h-[34px] items-center gap-1 rounded-full border border-stone-200 bg-stone-50 px-2.5 text-[11px] font-bold text-stone-700 hover:border-orange-300 hover:bg-orange-50 hover:text-[#9A3412]"
             >
               <Boxes className="h-3.5 w-3.5" />
               <span>Stok</span>
             </button>
-            <span className="rounded-full bg-orange-100 px-2.5 py-0.5 text-[11px] font-bold text-[#9A3412]">
-              {activeTodayTransactions.length} transaksi
-            </span>
           </div>
         </div>
 
@@ -555,15 +621,31 @@ export function KasirPage() {
                   ) : null}
                 </div>
 
-                <div className="mt-2.5">
-                  <p className="text-sm font-extrabold leading-snug text-stone-900">
-                    {menu.name}
-                  </p>
-                  <p
-                    className={`mt-1 text-base font-extrabold ${meta.priceClass}`}
-                  >
-                    {formatRupiah(menu.price)}
-                  </p>
+                <div className="mt-2.5 flex items-end justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="text-sm font-extrabold leading-snug text-stone-900">
+                      {menu.name}
+                    </p>
+                    <p
+                      className={`mt-1 text-base font-extrabold ${meta.priceClass}`}
+                    >
+                      {formatRupiah(menu.price)}
+                    </p>
+                  </div>
+                  {menu.image_url ? (
+                    <img
+                      src={menu.image_url}
+                      alt={menu.name}
+                      className="h-11 w-11 shrink-0 rounded-xl border border-white/70 object-cover shadow-xs"
+                    />
+                  ) : (
+                    <span
+                      aria-hidden="true"
+                      className="shrink-0 text-2xl leading-none"
+                    >
+                      {getMenuIcon(menu)}
+                    </span>
+                  )}
                 </div>
               </button>
             );
@@ -771,6 +853,102 @@ export function KasirPage() {
         onClose={() => setIsStockSheetOpen(false)}
         onSaved={() => triggerSync()}
       />
+
+      {/* Modal Tombol Warung Libur / Buka Hari Ini */}
+      {isHolidayModalOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Atur status warung libur hari ini"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-stone-950/60 p-4 backdrop-blur-[1px]"
+          onClick={() => setIsHolidayModalOpen(false)}
+        >
+          <div
+            className="w-full max-w-[360px] space-y-3 rounded-3xl bg-white p-5 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <h3 className="text-base font-extrabold text-stone-900">
+                  {todayHoliday.isClosed
+                    ? 'Buka Warung Hari Ini?'
+                    : 'Tandai Warung Libur Hari Ini?'}
+                </h3>
+                <p className="mt-0.5 text-xs text-stone-600">
+                  {todayHoliday.isClosed
+                    ? 'Hari ini sedang berstatus Libur. Anda bisa membukanya khusus hari ini.'
+                    : 'Karyawan yang belum diabsen otomatis ditandai Libur, dan hari ini tidak mengurangi rata-rata omzet.'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsHolidayModalOpen(false)}
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-stone-100 text-stone-500"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {!todayHoliday.isClosed && (
+              <>
+                <div className="flex flex-wrap gap-1.5">
+                  {['Libur rutin', 'Acara keluarga', 'Stok habis', 'Perbaikan'].map(
+                    (presetReason) => (
+                      <button
+                        key={presetReason}
+                        type="button"
+                        onClick={() => setHolidayReason(presetReason)}
+                        className={`min-h-[38px] rounded-xl border px-2.5 text-xs font-bold ${
+                          holidayReason === presetReason
+                            ? 'border-[#9A3412] bg-orange-100 text-[#9A3412]'
+                            : 'border-stone-200 bg-stone-50 text-stone-700'
+                        }`}
+                      >
+                        {presetReason}
+                      </button>
+                    )
+                  )}
+                </div>
+                <input
+                  type="text"
+                  placeholder="Alasan libur (opsional)"
+                  value={holidayReason}
+                  onChange={(e) => setHolidayReason(e.target.value)}
+                  className="min-h-[46px] w-full rounded-xl border border-stone-300 bg-stone-50 px-3 text-sm text-stone-900 outline-none focus:border-[#9A3412] focus:bg-white"
+                />
+              </>
+            )}
+
+            <div className="grid grid-cols-2 gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setIsHolidayModalOpen(false)}
+                className="min-h-[46px] rounded-xl border border-stone-200 bg-stone-50 text-xs font-extrabold text-stone-700"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  await setDateHolidayStatus({
+                    dateKey: todayDateKey,
+                    isClosed: !todayHoliday.isClosed,
+                    reason: todayHoliday.isClosed
+                      ? 'Buka khusus hari ini'
+                      : holidayReason.trim() || 'Warung libur',
+                    markEmployeesOff: !todayHoliday.isClosed,
+                  });
+                  setIsHolidayModalOpen(false);
+                  triggerSync();
+                }}
+                className="min-h-[46px] rounded-xl bg-[#9A3412] text-xs font-extrabold text-white"
+              >
+                {todayHoliday.isClosed ? 'Buka Hari Ini' : 'Ya, Tandai Libur'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

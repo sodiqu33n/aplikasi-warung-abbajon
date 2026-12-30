@@ -5,7 +5,9 @@ import {
   Banknote,
   BarChart3,
   Building2,
+  Calculator,
   CalendarClock,
+  CalendarDays,
   CheckCircle2,
   Download,
   Flame,
@@ -17,6 +19,8 @@ import {
   Wallet,
   X,
 } from 'lucide-react';
+import { PricingCalculatorPanel } from './PricingCalculatorPanel';
+import { ProfitCalendarPanel } from './ProfitCalendarPanel';
 import {
   EXPENSE_SOURCES,
   OTHER_INCOME_CATEGORIES,
@@ -43,6 +47,8 @@ import { useSync } from '../hooks/useSync';
 import { formatJam, formatRupiah } from '../utils/format';
 
 const FINANCE_SUB_TABS = [
+  { id: 'kalender', label: 'Kalender', Icon: CalendarDays },
+  { id: 'harga', label: 'Hitung Harga', Icon: Calculator },
   { id: 'rekap', label: 'Rekap', Icon: BarChart3 },
   { id: 'dompet', label: 'Dompet', Icon: Wallet },
   { id: 'masuk', label: 'Masuk Lain', Icon: PlusCircle },
@@ -74,7 +80,7 @@ function monthStartKey() {
 
 export function FinanceAnalyticsPanel() {
   const { triggerSync } = useSync();
-  const [subTab, setSubTab] = useState('rekap');
+  const [subTab, setSubTab] = useState('kalender');
   const [feedback, setFeedback] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
 
@@ -246,8 +252,8 @@ export function FinanceAnalyticsPanel() {
 
   return (
     <div className="space-y-4">
-      {/* Sub-Navigasi 4 Bagian Keuangan */}
-      <div className="grid grid-cols-4 gap-1.5 rounded-2xl border border-stone-200 bg-white p-1.5 shadow-xs">
+      {/* Sub-Navigasi 6 Bagian Keuangan (2 baris x 3 kolom lega) */}
+      <div className="grid grid-cols-3 gap-1.5 rounded-2xl border border-stone-200 bg-white p-1.5 shadow-xs">
         {FINANCE_SUB_TABS.map(({ id, label, Icon }) => {
           const active = subTab === id;
           return (
@@ -258,7 +264,7 @@ export function FinanceAnalyticsPanel() {
                 setSubTab(id);
                 setErrorMsg('');
               }}
-              className={`relative flex min-h-[50px] flex-col items-center justify-center gap-1 rounded-xl px-1 text-[11px] font-extrabold transition active:scale-95 ${
+              className={`relative flex min-h-[46px] items-center justify-center gap-1.5 rounded-xl px-2 text-[11px] font-extrabold transition active:scale-95 ${
                 active
                   ? 'bg-[#9A3412] text-white shadow-xs'
                   : 'text-stone-600 hover:bg-stone-100'
@@ -301,6 +307,12 @@ export function FinanceAnalyticsPanel() {
           {errorMsg}
         </p>
       )}
+
+      {/* ==================== 0. KALENDER & GRAFIK UNTUNG-RUGI ==================== */}
+      {subTab === 'kalender' && <ProfitCalendarPanel ojolPct={ojolPct} />}
+
+      {/* ==================== 0B. KALKULATOR HARGA JUAL & BALIK MODAL ==================== */}
+      {subTab === 'harga' && <PricingCalculatorPanel ojolPct={ojolPct} />}
 
       {/* ==================== 1. REKAP MINGGUAN / BULANAN & GRAFIK ==================== */}
       {subTab === 'rekap' && (

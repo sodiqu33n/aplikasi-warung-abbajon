@@ -9,12 +9,12 @@ import {
  * 6 Menu sampel awal sesuai spesifikasi Tahap 1.
  */
 export const SAMPLE_MENUS = Object.freeze([
-  { name: 'Mie Ayam Ori', category: MENU_CATEGORIES.MIE_AYAM, price: 12000, is_active: true, sort_order: 1 },
-  { name: 'Mie Ayam Bakso', category: MENU_CATEGORIES.MIE_AYAM, price: 16000, is_active: true, sort_order: 2 },
-  { name: 'Bakso Biasa', category: MENU_CATEGORIES.BAKSO, price: 14000, is_active: true, sort_order: 3 },
-  { name: 'Bakso Urat', category: MENU_CATEGORIES.BAKSO, price: 18000, is_active: true, sort_order: 4 },
-  { name: 'Es Teh', category: MENU_CATEGORIES.MINUMAN, price: 4000, is_active: true, sort_order: 5 },
-  { name: 'Es Jeruk', category: MENU_CATEGORIES.MINUMAN, price: 5000, is_active: true, sort_order: 6 },
+  { name: 'Mie Ayam Ori', category: MENU_CATEGORIES.MIE_AYAM, price: 12000, icon: '🍜', image_url: '', is_active: true, sort_order: 1 },
+  { name: 'Mie Ayam Bakso', category: MENU_CATEGORIES.MIE_AYAM, price: 16000, icon: '🍜', image_url: '', is_active: true, sort_order: 2 },
+  { name: 'Bakso Biasa', category: MENU_CATEGORIES.BAKSO, price: 14000, icon: '🍲', image_url: '', is_active: true, sort_order: 3 },
+  { name: 'Bakso Urat', category: MENU_CATEGORIES.BAKSO, price: 18000, icon: '🍲', image_url: '', is_active: true, sort_order: 4 },
+  { name: 'Es Teh', category: MENU_CATEGORIES.MINUMAN, price: 4000, icon: '🧋', image_url: '', is_active: true, sort_order: 5 },
+  { name: 'Es Jeruk', category: MENU_CATEGORIES.MINUMAN, price: 5000, icon: '🍊', image_url: '', is_active: true, sort_order: 6 },
 ]);
 
 /**
@@ -31,14 +31,14 @@ export const SAMPLE_TOPPINGS = Object.freeze([
  * 8 Template belanja pasar rutin sesuai spesifikasi Tahap 1 & PRD Bagian 4B.
  */
 export const SAMPLE_EXPENSE_TEMPLATES = Object.freeze([
-  { name: 'Mie Basah', default_category: EXPENSE_CATEGORIES.BAHAN, is_active: true, sort_order: 1 },
-  { name: 'Daging Sapi', default_category: EXPENSE_CATEGORIES.BAHAN, is_active: true, sort_order: 2 },
-  { name: 'Daging Ayam', default_category: EXPENSE_CATEGORIES.BAHAN, is_active: true, sort_order: 3 },
-  { name: 'Sawi', default_category: EXPENSE_CATEGORIES.BAHAN, is_active: true, sort_order: 4 },
-  { name: 'Cabai & Bumbu', default_category: EXPENSE_CATEGORIES.BAHAN, is_active: true, sort_order: 5 },
-  { name: 'Gas LPG 3kg', default_category: EXPENSE_CATEGORIES.BAHAN, is_active: true, sort_order: 6 },
-  { name: 'Es Batu', default_category: EXPENSE_CATEGORIES.BAHAN, is_active: true, sort_order: 7 },
-  { name: 'Plastik & Karet', default_category: EXPENSE_CATEGORIES.BAHAN, is_active: true, sort_order: 8 },
+  { name: 'Mie Basah', default_category: EXPENSE_CATEGORIES.BAHAN, icon: '🍜', image_url: '', is_active: true, sort_order: 1 },
+  { name: 'Daging Sapi', default_category: EXPENSE_CATEGORIES.BAHAN, icon: '🥩', image_url: '', is_active: true, sort_order: 2 },
+  { name: 'Daging Ayam', default_category: EXPENSE_CATEGORIES.BAHAN, icon: '🍗', image_url: '', is_active: true, sort_order: 3 },
+  { name: 'Sawi', default_category: EXPENSE_CATEGORIES.BAHAN, icon: '🥬', image_url: '', is_active: true, sort_order: 4 },
+  { name: 'Cabai & Bumbu', default_category: EXPENSE_CATEGORIES.BAHAN, icon: '🌶️', image_url: '', is_active: true, sort_order: 5 },
+  { name: 'Gas LPG 3kg', default_category: EXPENSE_CATEGORIES.BAHAN, icon: '🔥', image_url: '', is_active: true, sort_order: 6 },
+  { name: 'Es Batu', default_category: EXPENSE_CATEGORIES.BAHAN, icon: '🧊', image_url: '', is_active: true, sort_order: 7 },
+  { name: 'Plastik & Karet', default_category: EXPENSE_CATEGORIES.BAHAN, icon: '🛍️', image_url: '', is_active: true, sort_order: 8 },
 ]);
 
 let ongoingSeedPromise = null;

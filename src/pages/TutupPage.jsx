@@ -5,6 +5,7 @@ import {
   ArrowUpCircle,
   Banknote,
   CalendarCheck2,
+  CalendarOff,
   Check,
   CheckCircle2,
   Copy,
@@ -13,7 +14,16 @@ import {
   Wallet,
   X,
 } from 'lucide-react';
+import { useAuth } from '../contexts/AuthContext';
 import { ATTENDANCE_STATUS, db } from '../db/db';
+import {
+  DAY_NAMES_ID,
+  getHolidayMap,
+  getWeeklyOffDays,
+  resolveDayHolidayStatus,
+  setDateHolidayStatus,
+  setWeeklyOffDays,
+} from '../db/holidayOps';
 import {
   getLocalDateKey,
   getRecentDailyClosings,
@@ -63,8 +73,12 @@ function writeStoredOpeningCash(dateKey, digitsValue) {
 }
 
 export function TutupPage() {
+  const { isOwner } = useAuth();
   const { triggerSync } = useSync();
   const todayDateKey = getLocalDateKey();
+  const [weeklyOffDays, setWeeklyOffDaysState] = useState(() =>
+    getWeeklyOffDays()
+  );
   const [openingInput, setOpeningInput] = useState(() =>
     readStoredOpeningCash(todayDateKey)
   );
@@ -110,6 +124,20 @@ export function TutupPage() {
     [todayDateKey],
     {}
   );
+  const holidayMap = useLiveQuery(() => getHolidayMap(), [], {});
+  const todayHoliday = useMemo(
+    () => resolveDayHolidayStatus(todayDateKey, holidayMap, weeklyOffDays),
+    [todayDateKey, holidayMap, weeklyOffDays]
+  );
+
+  const toggleRoutineOffDay = (dayNum) => {
+    const exists = weeklyOffDays.includes(dayNum);
+    const next = exists
+      ? weeklyOffDays.filter((d) => d !== dayNum)
+      : [...weeklyOffDays, dayNum];
+    const saved = setWeeklyOffDays(next);
+    setWeeklyOffDaysState(saved);
+  };
 
   // Jika hari ini sudah pernah simpan Tutup Warung di Dexie, muat angkanya sekali saat pertama buka
   useEffect(() => {
@@ -550,6 +578,76 @@ export function TutupPage() {
           </div>
         </section>
       )}
+
+      {/* Pengaturan Warung Libur (Default Senin) */}
+      <section
+        aria-label="Pengaturan warung libur"
+        className="rounded-2xl border border-stone-200 bg-white p-4 shadow-xs"
+      >
+        <div className="flex items-start justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <CalendarOff className="h-5 w-5 text-[#9A3412]" />
+            <div>
+              <h3 className="text-sm font-extrabold text-stone-900">
+                Status Buka &amp; Warung Libur
+              </h3>
+              <p className="text-[11px] text-stone-500">
+                {todayHoliday.isClosed
+                  ? `Hari ini Libur (${todayHoliday.reason})`
+                  : 'Hari ini Warung Buka'}
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={async () => {
+              await setDateHolidayStatus({
+                dateKey: todayDateKey,
+                isClosed: !todayHoliday.isClosed,
+                reason: todayHoliday.isClosed
+                  ? 'Buka khusus hari ini'
+                  : 'Warung libur hari ini',
+                markEmployeesOff: !todayHoliday.isClosed,
+              });
+              triggerSync();
+            }}
+            className={`min-h-[40px] shrink-0 rounded-xl px-3 text-xs font-extrabold transition active:scale-95 ${
+              todayHoliday.isClosed
+                ? 'bg-emerald-600 text-white'
+                : 'border border-amber-300 bg-amber-50 text-amber-950'
+            }`}
+          >
+            {todayHoliday.isClosed ? 'Buka Hari Ini' : 'Liburkan Hari Ini'}
+          </button>
+        </div>
+
+        {isOwner && (
+          <div className="mt-3 border-t border-stone-100 pt-3">
+            <p className="text-[11px] font-bold text-stone-700">
+              Jadwal Libur Rutin Mingguan (Default: Senin)
+            </p>
+            <div className="mt-2 grid grid-cols-7 gap-1">
+              {DAY_NAMES_ID.map((dayName, idx) => {
+                const selected = weeklyOffDays.includes(idx);
+                return (
+                  <button
+                    key={dayName}
+                    type="button"
+                    onClick={() => toggleRoutineOffDay(idx)}
+                    className={`min-h-[40px] rounded-lg border text-[10px] font-extrabold transition ${
+                      selected
+                        ? 'border-[#9A3412] bg-[#9A3412] text-white'
+                        : 'border-stone-200 bg-stone-50 text-stone-700'
+                    }`}
+                  >
+                    {dayName.slice(0, 3)}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+      </section>
 
       {/* Kirim Laporan ke WhatsApp + Pratinjau Teks */}
       <section

@@ -10,14 +10,16 @@ import {
   HandCoins,
   Home,
   Image as ImageIcon,
+  Pencil,
+  Search,
   ShoppingBag,
-  ShoppingBasket,
   Trash2,
   UserRound,
   X,
   Zap,
 } from 'lucide-react';
 import { PhotoLightbox } from '../components/PhotoLightbox';
+import { useAuth } from '../contexts/AuthContext';
 import {
   db,
   EXPENSE_CATEGORIES,
@@ -26,10 +28,18 @@ import {
   KASBON_STATUS,
   TRANSACTION_STATUS,
 } from '../db/db';
-import { getTodayExpenses, saveExpense, voidExpense } from '../db/operations';
+import {
+  deleteExpenseItem,
+  getExpensesByPeriod,
+  saveExpense,
+  updateExpenseItem,
+  voidExpense,
+} from '../db/operations';
 import { getAllKasbons, markKasbonPaid } from '../db/payrollOps';
 import { useSync } from '../hooks/useSync';
+import { deleteCloudRecord } from '../lib/sync';
 import { formatJam, formatRupiah } from '../utils/format';
+import { getTemplateIcon } from '../utils/icons';
 import { compressReceiptImage } from '../utils/imageCompress';
 
 const CATEGORY_OPTIONS = [
@@ -71,7 +81,12 @@ const QUICK_EXPENSE_AMOUNTS = [
 ];
 
 export function BelanjaPage() {
+  const { isOwner } = useAuth();
   const { triggerSync } = useSync();
+  const [editingExpenseId, setEditingExpenseId] = useState(null);
+  const [expensePeriod, setExpensePeriod] = useState('today');
+  const [expenseSearch, setExpenseSearch] = useState('');
+  const [deleteConfirmExpId, setDeleteConfirmExpId] = useState(null);
   const [itemName, setItemName] = useState('');
   const [amountInput, setAmountInput] = useState('');
   const [category, setCategory] = useState(EXPENSE_CATEGORIES.BAHAN);
@@ -100,7 +115,21 @@ export function BelanjaPage() {
     []
   );
 
-  const todayExpenses = useLiveQuery(() => getTodayExpenses(), [], []);
+  const periodExpenses = useLiveQuery(
+    () => getExpensesByPeriod(expensePeriod),
+    [expensePeriod],
+    []
+  );
+
+  const todayExpenses = useMemo(() => {
+    const q = expenseSearch.trim().toLowerCase();
+    if (!q) return periodExpenses;
+    return periodExpenses.filter(
+      (exp) =>
+        String(exp.item_name || '').toLowerCase().includes(q) ||
+        String(exp.notes || '').toLowerCase().includes(q)
+    );
+  }, [periodExpenses, expenseSearch]);
   const employees = useLiveQuery(
     () => db.employees.orderBy('name').toArray(),
     [],
@@ -182,34 +211,51 @@ export function BelanjaPage() {
 
     try {
       setIsSaving(true);
-      const saved = await saveExpense({
-        itemName:
-          itemName.trim() ||
-          (category === EXPENSE_CATEGORIES.KASBON && kasbonName.trim()
-            ? `Kasbon ${kasbonName.trim()}`
-            : ''),
-        category,
-        amount: numericAmount,
-        source,
-        kasbonName,
-        kasbonBorrowerType,
-        kasbonEmployeeId:
-          kasbonBorrowerType === KASBON_BORROWER_TYPES.KARYAWAN
-            ? kasbonEmployeeId || null
-            : null,
-        qtyNote: qtyUnit.trim(),
-        receiptPhoto,
-        notes: notes.trim(),
-      });
+      if (editingExpenseId && isOwner) {
+        const updated = await updateExpenseItem({
+          id: editingExpenseId,
+          itemName: itemName.trim(),
+          category,
+          amount: numericAmount,
+          source,
+          qtyNote: qtyUnit.trim(),
+          receiptPhoto,
+          notes: notes.trim(),
+        });
+        setSuccessMsg(
+          `Catatan belanja "${updated.item_name}" (${formatRupiah(updated.amount)}) diperbarui.`
+        );
+        setEditingExpenseId(null);
+      } else {
+        const saved = await saveExpense({
+          itemName:
+            itemName.trim() ||
+            (category === EXPENSE_CATEGORIES.KASBON && kasbonName.trim()
+              ? `Kasbon ${kasbonName.trim()}`
+              : ''),
+          category,
+          amount: numericAmount,
+          source,
+          kasbonName,
+          kasbonBorrowerType,
+          kasbonEmployeeId:
+            kasbonBorrowerType === KASBON_BORROWER_TYPES.KARYAWAN
+              ? kasbonEmployeeId || null
+              : null,
+          qtyNote: qtyUnit.trim(),
+          receiptPhoto,
+          notes: notes.trim(),
+        });
 
-      const sourceLabel =
-        saved.source === EXPENSE_SOURCES.LACI
-          ? 'Uang Laci'
-          : 'Transfer / Rekening';
+        const sourceLabel =
+          saved.source === EXPENSE_SOURCES.LACI
+            ? 'Uang Laci'
+            : 'Transfer / Rekening';
 
-      setSuccessMsg(
-        `Tersimpan: ${saved.item_name} (${formatRupiah(saved.amount)}) dari ${sourceLabel}.`
-      );
+        setSuccessMsg(
+          `Tersimpan: ${saved.item_name} (${formatRupiah(saved.amount)}) dari ${sourceLabel}.`
+        );
+      }
       setItemName('');
       setAmountInput('');
       setKasbonName('');
@@ -306,15 +352,22 @@ export function BelanjaPage() {
                     : 'border-stone-200 bg-stone-50/70 text-stone-800 hover:border-orange-300 hover:bg-orange-50/40'
                 }`}
               >
-                <span
-                  className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg ${
-                    isSelected
-                      ? 'bg-[#9A3412] text-white'
-                      : 'bg-orange-100 text-[#9A3412]'
-                  }`}
-                >
-                  <ShoppingBasket className="h-4 w-4" />
-                </span>
+                {item.image_url ? (
+                  <img
+                    src={item.image_url}
+                    alt={item.name}
+                    className="h-8 w-8 shrink-0 rounded-lg border border-stone-200 object-cover"
+                  />
+                ) : (
+                  <span
+                    aria-hidden="true"
+                    className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-base ${
+                      isSelected ? 'bg-[#9A3412] text-white' : 'bg-orange-100'
+                    }`}
+                  >
+                    {getTemplateIcon(item)}
+                  </span>
+                )}
                 <span className="text-xs font-bold leading-tight">
                   {item.name}
                 </span>
@@ -324,11 +377,32 @@ export function BelanjaPage() {
         </div>
       </section>
 
-      {/* Form Catat Belanja & Pengeluaran */}
+      {/* Form Catat / Edit Belanja & Pengeluaran */}
       <form
         onSubmit={handleSubmit}
         className="space-y-4 rounded-2xl border border-stone-200 bg-white p-4 shadow-xs"
       >
+        {editingExpenseId && (
+          <div className="flex items-center justify-between rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs">
+            <span className="font-extrabold text-amber-950">
+              Mode Ubah Catatan Belanja (Pemilik)
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                setEditingExpenseId(null);
+                setItemName('');
+                setAmountInput('');
+                setQtyUnit('');
+                setNotes('');
+                setReceiptPhoto('');
+              }}
+              className="font-bold text-[#9A3412]"
+            >
+              Batal
+            </button>
+          </div>
+        )}
         {/* Nama Barang / Keperluan */}
         <div>
           <label
@@ -669,19 +743,66 @@ export function BelanjaPage() {
           className="flex min-h-[54px] w-full items-center justify-center gap-2 rounded-2xl bg-[#9A3412] px-4 text-sm font-extrabold text-white shadow-md shadow-orange-950/15 transition hover:bg-orange-900 active:scale-[0.98] disabled:opacity-50"
         >
           <CheckCircle2 className="h-5 w-5" />
-          <span>{isSaving ? 'Menyimpan...' : 'Simpan Catatan Belanja'}</span>
+          <span>
+            {isSaving
+              ? 'Menyimpan...'
+              : editingExpenseId
+                ? 'Simpan Perubahan Belanja'
+                : 'Simpan Catatan Belanja'}
+          </span>
         </button>
       </form>
 
-      {/* Daftar Pengeluaran Hari Ini */}
+      {/* Daftar Pengeluaran (Bisa Filter Hari Ini / 7 Hari / Bulan / Semua + Cari) */}
       <section aria-label="Pengeluaran hari ini" className="space-y-2.5 pt-1">
         <div className="flex items-center justify-between">
           <h3 className="text-sm font-bold text-stone-800">
-            Pengeluaran Hari Ini ({todayExpenses.length})
+            {expensePeriod === 'today'
+              ? 'Pengeluaran Hari Ini'
+              : expensePeriod === '7days'
+                ? 'Pengeluaran 7 Hari'
+                : expensePeriod === 'month'
+                  ? 'Pengeluaran Bulan Ini'
+                  : 'Semua Pengeluaran'}{' '}
+            ({todayExpenses.length})
           </h3>
           <span className="text-sm font-extrabold text-rose-700">
             {formatRupiah(expenseTotals.total)}
           </span>
+        </div>
+
+        {/* Filter Periode & Pencarian */}
+        <div className="grid grid-cols-4 gap-1.5">
+          {[
+            { id: 'today', label: 'Hari Ini' },
+            { id: '7days', label: '7 Hari' },
+            { id: 'month', label: 'Bulan Ini' },
+            { id: 'all', label: 'Semua' },
+          ].map((opt) => (
+            <button
+              key={opt.id}
+              type="button"
+              onClick={() => setExpensePeriod(opt.id)}
+              className={`min-h-[38px] rounded-xl border text-[11px] font-bold ${
+                expensePeriod === opt.id
+                  ? 'border-[#9A3412] bg-[#9A3412] text-white'
+                  : 'border-stone-200 bg-white text-stone-700'
+              }`}
+            >
+              {opt.label}
+            </button>
+          ))}
+        </div>
+
+        <div className="relative">
+          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-stone-400" />
+          <input
+            type="text"
+            placeholder="Cari barang belanja atau catatan..."
+            value={expenseSearch}
+            onChange={(e) => setExpenseSearch(e.target.value)}
+            className="min-h-[42px] w-full rounded-xl border border-stone-200 bg-white pl-9 pr-3 text-xs font-semibold text-stone-900 outline-none focus:border-[#9A3412]"
+          />
         </div>
 
         {todayExpenses.length > 0 && (
@@ -781,7 +902,7 @@ export function BelanjaPage() {
                       Alasan batal: <strong>{exp.void_reason || '-'}</strong>
                     </p>
                   ) : (
-                    <div className="mt-2.5 flex items-center justify-end gap-1.5 border-t border-stone-100 pt-2">
+                    <div className="mt-2.5 flex flex-wrap items-center justify-end gap-1.5 border-t border-stone-100 pt-2">
                       {exp.receipt_photo && (
                         <button
                           type="button"
@@ -794,7 +915,27 @@ export function BelanjaPage() {
                           className="inline-flex min-h-[38px] items-center gap-1 rounded-lg border border-sky-200 bg-sky-50 px-2.5 text-[11px] font-bold text-sky-800 hover:bg-sky-100"
                         >
                           <ImageIcon className="h-3.5 w-3.5" />
-                          <span>Lihat Nota</span>
+                          <span>Nota</span>
+                        </button>
+                      )}
+                      {isOwner && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingExpenseId(exp.id);
+                            setItemName(exp.item_name || '');
+                            setAmountInput(String(exp.amount || ''));
+                            setCategory(exp.category || EXPENSE_CATEGORIES.BAHAN);
+                            setSource(exp.source || EXPENSE_SOURCES.LACI);
+                            setQtyUnit(exp.qty_note || '');
+                            setNotes(exp.notes || '');
+                            setReceiptPhoto(exp.receipt_photo || '');
+                            window.scrollTo({ top: 0, behavior: 'smooth' });
+                          }}
+                          className="inline-flex min-h-[38px] items-center gap-1 rounded-lg border border-stone-200 bg-stone-50 px-2.5 text-[11px] font-bold text-stone-700 hover:bg-orange-50 hover:text-[#9A3412]"
+                        >
+                          <Pencil className="h-3.5 w-3.5" />
+                          <span>Ubah</span>
                         </button>
                       )}
                       <button
@@ -808,6 +949,30 @@ export function BelanjaPage() {
                         <Ban className="h-3.5 w-3.5" />
                         <span>Batal</span>
                       </button>
+                      {isOwner &&
+                        (deleteConfirmExpId === exp.id ? (
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              await deleteExpenseItem(exp.id);
+                              await deleteCloudRecord('expenses', exp.id);
+                              setDeleteConfirmExpId(null);
+                              setSuccessMsg(`Catatan "${exp.item_name}" dihapus.`);
+                            }}
+                            className="inline-flex min-h-[38px] items-center gap-1 rounded-lg bg-rose-600 px-2.5 text-[11px] font-extrabold text-white"
+                          >
+                            <span>Yakin Hapus</span>
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            aria-label={`Hapus permanen ${exp.item_name}`}
+                            onClick={() => setDeleteConfirmExpId(exp.id)}
+                            className="inline-flex min-h-[38px] items-center justify-center rounded-lg border border-stone-200 bg-stone-50 px-2 text-stone-500 hover:border-rose-300 hover:text-rose-700"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        ))}
                     </div>
                   )}
                 </article>

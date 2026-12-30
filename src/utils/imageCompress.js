@@ -42,3 +42,46 @@ export function compressReceiptImage(file, { maxWidth = 720, quality = 0.62 } = 
     reader.readAsDataURL(file);
   });
 }
+
+/**
+ * Mengompres foto menu/barang belanja menjadi thumbnail kotak 240x240 (±15–25 KB)
+ * agar layar Kasir & Belanja tetap super cepat dan hemat memori HP.
+ */
+export function compressThumbnailImage(file, { size = 240, quality = 0.72 } = {}) {
+  return new Promise((resolve, reject) => {
+    if (!file) {
+      reject(new Error('File gambar tidak ditemukan.'));
+      return;
+    }
+
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('Gagal membaca file gambar.'));
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => reject(new Error('Format gambar tidak didukung.'));
+      img.onload = () => {
+        const canvas = document.createElement('canvas');
+        canvas.width = size;
+        canvas.height = size;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          reject(new Error('Browser tidak mendukung pemrosesan gambar.'));
+          return;
+        }
+
+        // Crop-cover di tengah agar proporsi gambar tidak gepeng
+        const minSide = Math.min(img.width, img.height);
+        const sx = Math.floor((img.width - minSide) / 2);
+        const sy = Math.floor((img.height - minSide) / 2);
+
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fillRect(0, 0, size, size);
+        ctx.drawImage(img, sx, sy, minSide, minSide, 0, 0, size, size);
+
+        resolve(canvas.toDataURL('image/jpeg', quality));
+      };
+      img.src = reader.result;
+    };
+    reader.readAsDataURL(file);
+  });
+}
