@@ -1,10 +1,17 @@
 import { useLiveQuery } from 'dexie-react-hooks';
 import { Banknote, CheckCircle2, MessageCircle, Wallet } from 'lucide-react';
 import { db } from '../db/db';
+import { getTodaySummary } from '../db/operations';
 import { formatRupiah } from '../utils/format';
 
 export function TutupPage() {
   const closingCount = useLiveQuery(() => db.daily_closings.count(), [], 0);
+  const summary = useLiveQuery(() => getTodaySummary(), [], {
+    cashSales: 0,
+    laciExpenses: 0,
+  });
+
+  const expectedWithoutOpening = summary.cashSales - summary.laciExpenses;
 
   return (
     <div className="space-y-4">
@@ -48,13 +55,13 @@ export function TutupPage() {
           <div className="flex items-center justify-between text-stone-600">
             <span>Uang Masuk Tunai</span>
             <span className="font-semibold text-emerald-700">
-              +{formatRupiah(0)}
+              +{formatRupiah(summary.cashSales)}
             </span>
           </div>
           <div className="flex items-center justify-between text-stone-600">
             <span>Belanja dari Laci</span>
             <span className="font-semibold text-rose-700">
-              -{formatRupiah(0)}
+              -{formatRupiah(summary.laciExpenses)}
             </span>
           </div>
           <div className="border-t border-dashed border-stone-200 pt-2.5">
@@ -63,7 +70,7 @@ export function TutupPage() {
                 Uang Seharusnya di Laci
               </span>
               <span className="text-lg font-extrabold text-[#9A3412]">
-                {formatRupiah(0)}
+                {formatRupiah(expectedWithoutOpening)}
               </span>
             </div>
           </div>
@@ -79,7 +86,8 @@ export function TutupPage() {
           <li className="flex items-start gap-2">
             <Banknote className="mt-0.5 h-4 w-4 shrink-0 text-[#9A3412]" />
             <span>
-              Masukkan jumlah uang fisik di laci saat warung tutup.
+              Masukkan modal awal &amp; jumlah uang fisik di laci saat warung
+              tutup.
             </span>
           </li>
           <li className="flex items-start gap-2">

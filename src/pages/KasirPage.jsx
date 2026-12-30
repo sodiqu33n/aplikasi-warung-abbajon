@@ -1,28 +1,50 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { Check, Coffee, Plus, Soup, Utensils } from 'lucide-react';
-import { db, MENU_CATEGORIES } from '../db/db';
-import { formatRupiah } from '../utils/format';
+import {
+  CheckCircle2,
+  Clock,
+  Coffee,
+  Package,
+  ReceiptText,
+  Soup,
+  Utensils,
+  X,
+} from 'lucide-react';
+import { CartFloatingBar } from '../components/CartFloatingBar';
+import { MenuModifierSheet } from '../components/MenuModifierSheet';
+import { PaymentSheet } from '../components/PaymentSheet';
+import {
+  db,
+  MENU_CATEGORIES,
+  ORDER_TYPES,
+  PAYMENT_METHODS,
+} from '../db/db';
+import {
+  getTodayTransactionsWithItems,
+  saveTransaction,
+  TAKEAWAY_FEE_AMOUNT,
+} from '../db/operations';
+import { formatJam, formatRupiah } from '../utils/format';
 
 const CATEGORY_META = {
   [MENU_CATEGORIES.MIE_AYAM]: {
     label: 'Mie Ayam',
-    cardClass: 'border-amber-300 bg-amber-50/90 hover:bg-amber-100/80',
-    badgeClass: 'bg-amber-200/80 text-amber-950',
+    cardClass: 'border-amber-300 bg-amber-50/95 hover:bg-amber-100/80',
+    badgeClass: 'bg-amber-200/85 text-amber-950',
     priceClass: 'text-amber-950',
     Icon: Utensils,
   },
   [MENU_CATEGORIES.BAKSO]: {
     label: 'Bakso',
-    cardClass: 'border-orange-300 bg-orange-50/90 hover:bg-orange-100/80',
-    badgeClass: 'bg-orange-200/80 text-orange-950',
+    cardClass: 'border-orange-300 bg-orange-50/95 hover:bg-orange-100/80',
+    badgeClass: 'bg-orange-200/85 text-orange-950',
     priceClass: 'text-[#9A3412]',
     Icon: Soup,
   },
   [MENU_CATEGORIES.MINUMAN]: {
     label: 'Minuman',
-    cardClass: 'border-emerald-300 bg-emerald-50/90 hover:bg-emerald-100/80',
-    badgeClass: 'bg-emerald-200/80 text-emerald-950',
+    cardClass: 'border-emerald-300 bg-emerald-50/95 hover:bg-emerald-100/80',
+    badgeClass: 'bg-emerald-200/85 text-emerald-950',
     priceClass: 'text-emerald-950',
     Icon: Coffee,
   },
@@ -35,9 +57,28 @@ const FILTER_OPTIONS = [
   { id: MENU_CATEGORIES.MINUMAN, label: 'Minuman' },
 ];
 
+const PAYMENT_LABELS = {
+  [PAYMENT_METHODS.CASH]: 'Tunai',
+  [PAYMENT_METHODS.QRIS]: 'QRIS',
+  [PAYMENT_METHODS.OJOL]: 'Ojol',
+};
+
+function buildCartKey(menuId, toppings) {
+  const toppingSig = [...toppings]
+    .sort((a, b) => a.id.localeCompare(b.id))
+    .map((t) => `${t.id}:${t.qty}`)
+    .join('|');
+  return `${menuId}__${toppingSig}`;
+}
+
 export function KasirPage() {
   const [selectedCategory, setSelectedCategory] = useState('semua');
-  const [selectedHint, setSelectedHint] = useState('');
+  const [orderType, setOrderType] = useState(ORDER_TYPES.DINE_IN);
+  const [includeTakeawayFee, setIncludeTakeawayFee] = useState(false);
+  const [cartItems, setCartItems] = useState([]);
+  const [activeMenu, setActiveMenu] = useState(null);
+  const [isPaymentOpen, setIsPaymentOpen] = useState(false);
+  const [successNotice, setSuccessNotice] = useState(null);
 
   const menus = useLiveQuery(
     () => db.menus.orderBy('sort_order').toArray(),
@@ -51,37 +92,238 @@ export function KasirPage() {
     []
   );
 
-  const activeMenus = menus.filter((item) => item.is_active !== false);
-  const filteredMenus =
-    selectedCategory === 'semua'
-      ? activeMenus
-      : activeMenus.filter((item) => item.category === selectedCategory);
-  const activeToppings = toppings.filter((item) => item.is_active !== false);
+  const todayTransactions = useLiveQuery(
+    () => getTodayTransactionsWithItems(),
+    [],
+    []
+  );
+
+  const activeMenus = useMemo(
+    () => menus.filter((item) => item.is_active !== false),
+    [menus]
+  );
+
+  const filteredMenus = useMemo(
+    () =>
+      selectedCategory === 'semua'
+        ? activeMenus
+        : activeMenus.filter((item) => item.category === selectedCategory),
+    [activeMenus, selectedCategory]
+  );
+
+  const activeToppings = useMemo(
+    () => toppings.filter((item) => item.is_active !== false),
+    [toppings]
+  );
+
+  // Jumlah per menu yang sedang ada di keranjang (untuk badge cepat di kartu menu)
+  const cartQtyByMenu = useMemo(() => {
+    const map = {};
+    for (const item of cartItems) {
+      map[item.menuId] = (map[item.menuId] || 0) + item.qty;
+    }
+    return map;
+  }, [cartItems]);
+
+  const totalCartQty = useMemo(
+    () => cartItems.reduce((sum, item) => sum + item.qty, 0),
+    [cartItems]
+  );
+
+  const itemsSubtotal = useMemo(
+    () => cartItems.reduce((sum, item) => sum + item.subtotal, 0),
+    [cartItems]
+  );
+
+  const takeawayFee =
+    orderType === ORDER_TYPES.TAKEAWAY && includeTakeawayFee
+      ? TAKEAWAY_FEE_AMOUNT
+      : 0;
+  const totalCartAmount = itemsSubtotal + takeawayFee;
+
+  const todayTotalSales = useMemo(
+    () =>
+      todayTransactions.reduce(
+        (sum, tx) => sum + (Number(tx.total_amount) || 0),
+        0
+      ),
+    [todayTransactions]
+  );
+
+  const handleAddToCart = (entry) => {
+    const cartKey = buildCartKey(entry.menuId, entry.toppings);
+    setCartItems((prev) => {
+      const existingIndex = prev.findIndex((item) => item.cartKey === cartKey);
+      if (existingIndex === -1) {
+        return [...prev, { ...entry, cartKey }];
+      }
+      const next = [...prev];
+      const existing = next[existingIndex];
+      const newQty = existing.qty + entry.qty;
+      next[existingIndex] = {
+        ...existing,
+        qty: newQty,
+        subtotal: existing.unitPrice * newQty,
+      };
+      return next;
+    });
+    setSuccessNotice(null);
+  };
+
+  const handleUpdateItemQty = (cartKey, delta) => {
+    setCartItems((prev) =>
+      prev
+        .map((item) => {
+          if (item.cartKey !== cartKey) return item;
+          const nextQty = item.qty + delta;
+          if (nextQty <= 0) return null;
+          return {
+            ...item,
+            qty: nextQty,
+            subtotal: item.unitPrice * nextQty,
+          };
+        })
+        .filter(Boolean)
+    );
+  };
+
+  const handleRemoveItem = (cartKey) => {
+    setCartItems((prev) => {
+      const next = prev.filter((item) => item.cartKey !== cartKey);
+      if (next.length === 0) {
+        setIsPaymentOpen(false);
+      }
+      return next;
+    });
+  };
+
+  const handleConfirmPayment = async ({ paymentMethod, cashReceived }) => {
+    const { transaction } = await saveTransaction({
+      orderType,
+      includeTakeawayFee,
+      paymentMethod,
+      cashReceived,
+      items: cartItems,
+    });
+
+    setCartItems([]);
+    setIsPaymentOpen(false);
+    setOrderType(ORDER_TYPES.DINE_IN);
+    setIncludeTakeawayFee(false);
+
+    setSuccessNotice({
+      totalAmount: transaction.total_amount,
+      paymentMethod: transaction.payment_method,
+      cashReceived: transaction.cash_received,
+      changeAmount: transaction.change_amount,
+    });
+  };
 
   return (
-    <div className="space-y-4">
-      {/* Header halaman Kasir */}
-      <section className="rounded-2xl border border-orange-200/80 bg-white p-4 shadow-xs">
-        <div className="flex items-start justify-between gap-3">
-          <div>
-            <h2 className="text-lg font-extrabold text-stone-900">
-              Kasir Kilat
-            </h2>
-            <p className="mt-0.5 text-xs leading-relaxed text-stone-600">
-              Daftar menu dan topping sudah tersimpan di HP ini, siap dipakai
-              lancar walau sinyal hilang.
-            </p>
+    <div className={`space-y-4 ${totalCartQty > 0 ? 'pb-20' : ''}`}>
+      {/* Notifikasi sukses setelah bayar */}
+      {successNotice && (
+        <div
+          role="status"
+          className="flex items-start justify-between gap-2 rounded-2xl border border-emerald-300 bg-emerald-50 p-3.5 text-emerald-950 shadow-xs"
+        >
+          <div className="flex items-start gap-2.5">
+            <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-emerald-600" />
+            <div className="text-xs leading-relaxed">
+              <p className="text-sm font-extrabold text-emerald-900">
+                Transaksi Tersimpan!
+              </p>
+              <p className="mt-0.5">
+                Total <strong>{formatRupiah(successNotice.totalAmount)}</strong>{' '}
+                ({PAYMENT_LABELS[successNotice.paymentMethod] || 'Tunai'})
+                {successNotice.paymentMethod === PAYMENT_METHODS.CASH && (
+                  <>
+                    {' '}
+                    • Diterima {formatRupiah(successNotice.cashReceived)} •{' '}
+                    <strong>
+                      Kembalian {formatRupiah(successNotice.changeAmount)}
+                    </strong>
+                  </>
+                )}
+              </p>
+            </div>
           </div>
-          <span className="shrink-0 rounded-full bg-orange-100 px-2.5 py-1 text-xs font-bold text-[#9A3412]">
-            {activeMenus.length} Menu
+          <button
+            type="button"
+            onClick={() => setSuccessNotice(null)}
+            aria-label="Tutup pemberitahuan"
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-emerald-700 hover:bg-emerald-100"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+      )}
+
+      {/* Kontrol Tipe Pesanan & Filter Kategori */}
+      <section className="rounded-2xl border border-orange-200/80 bg-white p-3.5 shadow-xs">
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="text-base font-extrabold text-stone-900">
+            Kasir Kilat
+          </h2>
+          <span className="rounded-full bg-orange-100 px-2.5 py-0.5 text-[11px] font-bold text-[#9A3412]">
+            {todayTransactions.length} transaksi hari ini
           </span>
         </div>
 
-        {/* Filter kategori ramah jari */}
+        {/* Toggle sekali ketuk Makan di Tempat vs Bungkus */}
+        <div
+          role="group"
+          aria-label="Pilih tipe pesanan"
+          className="mt-3 grid grid-cols-2 gap-2"
+        >
+          <button
+            type="button"
+            onClick={() => setOrderType(ORDER_TYPES.DINE_IN)}
+            aria-pressed={orderType === ORDER_TYPES.DINE_IN}
+            className={`flex min-h-[48px] items-center justify-center gap-1.5 rounded-xl border px-3 text-xs font-extrabold transition active:scale-95 ${
+              orderType === ORDER_TYPES.DINE_IN
+                ? 'border-[#9A3412] bg-[#9A3412] text-white shadow-xs'
+                : 'border-stone-200 bg-stone-50 text-stone-700 hover:bg-stone-100'
+            }`}
+          >
+            <Utensils className="h-4 w-4" />
+            <span>Makan di Tempat</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setOrderType(ORDER_TYPES.TAKEAWAY)}
+            aria-pressed={orderType === ORDER_TYPES.TAKEAWAY}
+            className={`flex min-h-[48px] items-center justify-center gap-1.5 rounded-xl border px-3 text-xs font-extrabold transition active:scale-95 ${
+              orderType === ORDER_TYPES.TAKEAWAY
+                ? 'border-[#9A3412] bg-[#9A3412] text-white shadow-xs'
+                : 'border-stone-200 bg-stone-50 text-stone-700 hover:bg-stone-100'
+            }`}
+          >
+            <Package className="h-4 w-4" />
+            <span>Bungkus</span>
+          </button>
+        </div>
+
+        {/* Opsi biaya bungkus Rp1.000 */}
+        {orderType === ORDER_TYPES.TAKEAWAY && (
+          <label className="mt-2.5 flex min-h-[48px] cursor-pointer items-center justify-between rounded-xl border border-amber-200 bg-amber-50/80 px-3 py-2">
+            <span className="text-xs font-bold text-amber-950">
+              Tambah biaya bungkus (+{formatRupiah(TAKEAWAY_FEE_AMOUNT)})
+            </span>
+            <input
+              type="checkbox"
+              checked={includeTakeawayFee}
+              onChange={(e) => setIncludeTakeawayFee(e.target.checked)}
+              className="h-5 w-5 accent-[#9A3412]"
+            />
+          </label>
+        )}
+
+        {/* Filter kategori */}
         <div
           role="tablist"
           aria-label="Filter kategori menu"
-          className="mt-3.5 grid grid-cols-4 gap-1.5"
+          className="mt-3 grid grid-cols-4 gap-1.5"
         >
           {FILTER_OPTIONS.map((option) => {
             const isSelected = selectedCategory === option.id;
@@ -92,9 +334,9 @@ export function KasirPage() {
                 role="tab"
                 aria-selected={isSelected}
                 onClick={() => setSelectedCategory(option.id)}
-                className={`min-h-[48px] rounded-xl px-2 text-xs font-bold transition active:scale-95 ${
+                className={`min-h-[48px] rounded-xl px-1.5 text-xs font-bold transition active:scale-95 ${
                   isSelected
-                    ? 'bg-[#9A3412] text-white shadow-xs'
+                    ? 'bg-stone-900 text-white shadow-xs'
                     : 'border border-stone-200 bg-stone-50 text-stone-700 hover:bg-stone-100'
                 }`}
               >
@@ -105,23 +347,12 @@ export function KasirPage() {
         </div>
       </section>
 
-      {/* Info pilihan menu untuk pratinjau Tahap 1 */}
-      {selectedHint && (
-        <div
-          role="status"
-          className="flex items-center gap-2 rounded-xl border border-orange-200 bg-orange-50 px-3.5 py-2.5 text-xs font-medium text-orange-950"
-        >
-          <Check className="h-4 w-4 shrink-0 text-[#9A3412]" />
-          <span>{selectedHint}</span>
-        </div>
-      )}
-
       {/* Grid Menu Besar */}
       <section aria-label="Daftar menu utama">
         <div className="mb-2.5 flex items-center justify-between">
-          <h3 className="text-sm font-bold text-stone-800">Menu Utama</h3>
+          <h3 className="text-sm font-bold text-stone-800">Pilih Menu</h3>
           <span className="text-xs text-stone-500">
-            Menampilkan {filteredMenus.length} menu
+            Ketuk menu untuk pilih topping
           </span>
         </div>
 
@@ -131,17 +362,14 @@ export function KasirPage() {
               CATEGORY_META[menu.category] ||
               CATEGORY_META[MENU_CATEGORIES.MIE_AYAM];
             const CategoryIcon = meta.Icon;
+            const qtyInCart = cartQtyByMenu[menu.id] || 0;
 
             return (
               <button
                 key={menu.id}
                 type="button"
-                onClick={() =>
-                  setSelectedHint(
-                    `${menu.name} (${formatRupiah(menu.price)}) siap — keranjang & hitung kembalian masuk di Tahap 2.`
-                  )
-                }
-                className={`flex min-h-[108px] flex-col justify-between rounded-2xl border p-3.5 text-left shadow-xs transition active:scale-[0.98] ${meta.cardClass}`}
+                onClick={() => setActiveMenu(menu)}
+                className={`relative flex min-h-[112px] flex-col justify-between rounded-2xl border p-3.5 text-left shadow-xs transition active:scale-[0.97] ${meta.cardClass}`}
               >
                 <div className="flex items-center justify-between gap-1">
                   <span
@@ -150,13 +378,20 @@ export function KasirPage() {
                     <CategoryIcon className="h-3 w-3" />
                     {meta.label}
                   </span>
+                  {qtyInCart > 0 && (
+                    <span className="flex h-6 min-w-[24px] items-center justify-center rounded-full bg-[#9A3412] px-1.5 text-xs font-extrabold text-white shadow-xs">
+                      {qtyInCart}
+                    </span>
+                  )}
                 </div>
 
                 <div className="mt-2.5">
                   <p className="text-sm font-extrabold leading-snug text-stone-900">
                     {menu.name}
                   </p>
-                  <p className={`mt-1 text-base font-extrabold ${meta.priceClass}`}>
+                  <p
+                    className={`mt-1 text-base font-extrabold ${meta.priceClass}`}
+                  >
                     {formatRupiah(menu.price)}
                   </p>
                 </div>
@@ -166,44 +401,129 @@ export function KasirPage() {
         </div>
       </section>
 
-      {/* Daftar Topping Tambahan */}
-      <section aria-label="Daftar topping tambahan" className="pt-1">
+      {/* Riwayat Transaksi Hari Ini */}
+      <section aria-label="Penjualan hari ini" className="pt-1">
         <div className="mb-2.5 flex items-center justify-between">
-          <h3 className="text-sm font-bold text-stone-800">
-            Topping Tambahan
-          </h3>
-          <span className="text-xs text-stone-500">
-            {activeToppings.length} pilihan
+          <div className="flex items-center gap-1.5">
+            <ReceiptText className="h-4 w-4 text-[#9A3412]" />
+            <h3 className="text-sm font-bold text-stone-800">
+              Penjualan Hari Ini
+            </h3>
+          </div>
+          <span className="text-xs font-extrabold text-emerald-700">
+            {formatRupiah(todayTotalSales)}
           </span>
         </div>
 
-        <div className="grid grid-cols-2 gap-2.5">
-          {activeToppings.map((topping) => (
-            <button
-              key={topping.id}
-              type="button"
-              onClick={() =>
-                setSelectedHint(
-                  `Topping ${topping.name} (+${formatRupiah(topping.price)}) siap dipakai saat catat pesanan di Tahap 2.`
-                )
-              }
-              className="flex min-h-[56px] items-center justify-between gap-2 rounded-xl border border-stone-200 bg-white px-3.5 py-2.5 text-left shadow-xs transition hover:border-orange-300 hover:bg-orange-50/50 active:scale-[0.98]"
-            >
-              <div className="min-w-0">
-                <p className="truncate text-sm font-bold text-stone-900">
-                  {topping.name}
-                </p>
-                <p className="text-xs font-semibold text-[#9A3412]">
-                  +{formatRupiah(topping.price)}
-                </p>
-              </div>
-              <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-orange-100 text-[#9A3412]">
-                <Plus className="h-4 w-4" />
-              </span>
-            </button>
-          ))}
-        </div>
+        {todayTransactions.length === 0 ? (
+          <div className="rounded-2xl border border-dashed border-stone-300 bg-white/70 p-4 text-center text-xs text-stone-500">
+            Belum ada penjualan hari ini. Ketuk menu di atas untuk mulai
+            mencatat pesanan.
+          </div>
+        ) : (
+          <div className="space-y-2.5">
+            {todayTransactions.map((tx) => (
+              <article
+                key={tx.id}
+                className="rounded-2xl border border-stone-200 bg-white p-3.5 shadow-xs"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="inline-flex items-center gap-1 rounded-full bg-stone-100 px-2 py-0.5 text-[11px] font-semibold text-stone-700">
+                      <Clock className="h-3 w-3" />
+                      {formatJam(tx.created_at)}
+                    </span>
+                    <span className="rounded-full bg-orange-100 px-2 py-0.5 text-[11px] font-bold text-[#9A3412]">
+                      {tx.order_type === ORDER_TYPES.TAKEAWAY
+                        ? 'Bungkus'
+                        : 'Makan di Tempat'}
+                    </span>
+                    <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-bold text-emerald-800">
+                      {PAYMENT_LABELS[tx.payment_method] || tx.payment_method}
+                    </span>
+                  </div>
+                  <p className="shrink-0 text-sm font-extrabold text-stone-900">
+                    {formatRupiah(tx.total_amount)}
+                  </p>
+                </div>
+
+                <ul className="mt-2 space-y-1 text-xs text-stone-700">
+                  {tx.items.map((item) => (
+                    <li
+                      key={item.id}
+                      className="flex items-start justify-between gap-2"
+                    >
+                      <span>
+                        <strong>{item.qty}×</strong> {item.menu_name}
+                        {item.toppings.length > 0 && (
+                          <span className="text-stone-500">
+                            {' '}
+                            (+{' '}
+                            {item.toppings
+                              .map((t) =>
+                                t.qty > 1 ? `${t.name} ×${t.qty}` : t.name
+                              )
+                              .join(', ')}
+                            )
+                          </span>
+                        )}
+                      </span>
+                      <span className="shrink-0 font-semibold text-stone-600">
+                        {formatRupiah(item.subtotal)}
+                      </span>
+                    </li>
+                  ))}
+                  {Number(tx.takeaway_fee) > 0 && (
+                    <li className="flex justify-between text-stone-500">
+                      <span>Biaya bungkus</span>
+                      <span>{formatRupiah(tx.takeaway_fee)}</span>
+                    </li>
+                  )}
+                </ul>
+
+                {tx.payment_method === PAYMENT_METHODS.CASH && (
+                  <p className="mt-2 border-t border-stone-100 pt-1.5 text-[11px] text-stone-500">
+                    Bayar {formatRupiah(tx.cash_received)} • Kembalian{' '}
+                    <strong className="text-emerald-700">
+                      {formatRupiah(tx.change_amount)}
+                    </strong>
+                  </p>
+                )}
+              </article>
+            ))}
+          </div>
+        )}
       </section>
+
+      {/* Panel Keranjang Mengambang */}
+      <CartFloatingBar
+        totalQty={totalCartQty}
+        totalAmount={totalCartAmount}
+        orderType={orderType}
+        onOpenPayment={() => setIsPaymentOpen(true)}
+      />
+
+      {/* Bottom Sheet Pilih Topping & Jumlah Porsi */}
+      <MenuModifierSheet
+        menu={activeMenu}
+        toppings={activeToppings}
+        onClose={() => setActiveMenu(null)}
+        onAddToCart={handleAddToCart}
+      />
+
+      {/* Bottom Sheet Keranjang & Pembayaran */}
+      <PaymentSheet
+        isOpen={isPaymentOpen}
+        cartItems={cartItems}
+        orderType={orderType}
+        includeTakeawayFee={includeTakeawayFee}
+        onChangeOrderType={setOrderType}
+        onToggleTakeawayFee={() => setIncludeTakeawayFee((prev) => !prev)}
+        onUpdateItemQty={handleUpdateItemQty}
+        onRemoveItem={handleRemoveItem}
+        onClose={() => setIsPaymentOpen(false)}
+        onConfirmPayment={handleConfirmPayment}
+      />
     </div>
   );
 }
