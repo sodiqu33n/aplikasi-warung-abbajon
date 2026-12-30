@@ -12,6 +12,8 @@ import {
   Percent,
   Plus,
   PlusCircle,
+  TrendingDown,
+  TrendingUp,
   Wallet,
   X,
 } from 'lucide-react';
@@ -22,6 +24,7 @@ import {
 } from '../db/db';
 import {
   exportPeriodToCsv,
+  getIngredientPriceTrends,
   getLocalMonthKey,
   getOjolCommissionPercent,
   getPeriodAnalytics,
@@ -108,6 +111,7 @@ export function FinanceAnalyticsPanel() {
   const recentTransfers = useLiveQuery(() => getRecentWalletTransfers(8), [], []);
   const recentIncomes = useLiveQuery(() => getRecentOtherIncomes(10), [], []);
   const recurringBills = useLiveQuery(() => getRecurringBills(), [], []);
+  const priceTrends = useLiveQuery(() => getIngredientPriceTrends(), [], []);
 
   const currentMonthKey = getLocalMonthKey();
 
@@ -526,6 +530,63 @@ export function FinanceAnalyticsPanel() {
                       <p className="text-[10px] text-stone-500">
                         {formatRupiah(menu.revenue)}
                       </p>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Pantau Kenaikan Harga Bahan Pasar */}
+          {priceTrends.length > 0 && (
+            <div className="rounded-2xl border border-stone-200 bg-white p-4 shadow-xs">
+              <div className="flex items-center justify-between gap-2">
+                <h4 className="text-sm font-extrabold text-stone-900">
+                  Pantau Harga Bahan Pasar
+                </h4>
+                <span className="text-[10px] font-bold text-stone-500">
+                  vs belanja sebelumnya
+                </span>
+              </div>
+              <div className="mt-3 space-y-2.5">
+                {priceTrends.map((item) => (
+                  <div
+                    key={item.id}
+                    className="flex items-center justify-between gap-2 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <p className="truncate font-bold text-stone-900">
+                        {item.name}
+                      </p>
+                      <p className="text-[10px] text-stone-500">
+                        Terakhir {item.latestDate}
+                        {item.latestQtyNote ? ` • ${item.latestQtyNote}` : ''}
+                      </p>
+                    </div>
+                    <div className="shrink-0 text-right">
+                      <p className="font-extrabold text-stone-900">
+                        {formatRupiah(item.latestUnitPrice)}
+                        {item.unitLabel}
+                      </p>
+                      {item.delta !== null && item.delta !== 0 ? (
+                        <span
+                          className={`inline-flex items-center gap-0.5 text-[10px] font-extrabold ${
+                            item.delta > 0 ? 'text-rose-600' : 'text-emerald-700'
+                          }`}
+                        >
+                          {item.delta > 0 ? (
+                            <TrendingUp className="h-3 w-3" />
+                          ) : (
+                            <TrendingDown className="h-3 w-3" />
+                          )}
+                          {item.delta > 0 ? '+' : '-'}
+                          {formatRupiah(Math.abs(item.delta))}
+                        </span>
+                      ) : (
+                        <span className="text-[10px] text-stone-400">
+                          {item.buyCount > 1 ? 'Stabil' : 'Baru 1×'}
+                        </span>
+                      )}
                     </div>
                   </div>
                 ))}

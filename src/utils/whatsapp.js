@@ -151,3 +151,54 @@ export function buildWhatsAppPayslip(payroll) {
   lines.push('', '_Terima kasih atas kerja kerasnya di Warung Abbajon!_');
   return lines.join('\n');
 }
+
+/**
+ * Menyusun teks Struk Pembelian rapi untuk dikirim via WhatsApp ke pembeli.
+ */
+export function buildWhatsAppCustomerReceipt(tx) {
+  if (!tx) return '';
+  const tanggal = formatTanggalHariIni(new Date(tx.created_at || Date.now()));
+  const orderLabel =
+    tx.order_type === 'takeaway' ? 'Bungkus' : 'Makan di Tempat';
+  const payLabel =
+    tx.payment_method === 'qris'
+      ? 'QRIS'
+      : tx.payment_method === 'ojol'
+        ? 'Ojol'
+        : 'Tunai';
+
+  const lines = [
+    '*STRUK WARUNG MIE AYAM & BAKSO ABBAJON*',
+    `${tanggal}`,
+    `Tipe: ${orderLabel} • Bayar: ${payLabel}`,
+    '--------------------------------',
+  ];
+
+  for (const item of tx.items || []) {
+    const toppings = Array.isArray(item.toppings) ? item.toppings : [];
+    const toppingText =
+      toppings.length > 0
+        ? ` (+ ${toppings
+            .map((t) => (t.qty > 1 ? `${t.name} ×${t.qty}` : t.name))
+            .join(', ')})`
+        : '';
+    lines.push(
+      `${item.qty}× ${item.menu_name}${toppingText} — ${formatRupiah(item.subtotal)}`
+    );
+  }
+
+  if (Number(tx.takeaway_fee) > 0) {
+    lines.push(`Biaya Bungkus — ${formatRupiah(tx.takeaway_fee)}`);
+  }
+
+  lines.push('--------------------------------');
+  lines.push(`*Total:* ${formatRupiah(tx.total_amount)}`);
+
+  if (tx.payment_method === 'cash') {
+    lines.push(`Bayar: ${formatRupiah(tx.cash_received)}`);
+    lines.push(`Kembalian: ${formatRupiah(tx.change_amount)}`);
+  }
+
+  lines.push('', '_Terima kasih sudah mampir di Warung Abbajon!_');
+  return lines.join('\n');
+}

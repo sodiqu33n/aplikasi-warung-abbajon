@@ -115,10 +115,28 @@ export async function saveTransaction({
     })
   );
 
-  await db.transaction('rw', [db.transactions, db.transaction_items], async () => {
-    await db.transactions.add(txRecord);
-    await db.transaction_items.bulkAdd(itemRecords);
-  });
+  await db.transaction(
+    'rw',
+    [db.transactions, db.transaction_items, db.menus],
+    async () => {
+      await db.transactions.add(txRecord);
+      await db.transaction_items.bulkAdd(itemRecords);
+
+      // Kurangi stok porsi harian otomatis bila menu menggunakan stok harian (daily_stock != null)
+      for (const item of itemRecords) {
+        if (!item.menu_id) continue;
+        const menu = await db.menus.get(item.menu_id);
+        if (menu && typeof menu.daily_stock === 'number') {
+          const nextStock = Math.max(0, menu.daily_stock - item.qty);
+          await db.menus.update(menu.id, {
+            daily_stock: nextStock,
+            updated_at: new Date().toISOString(),
+            sync_status: SYNC_STATUS.PENDING,
+          });
+        }
+      }
+    }
+  );
 
   return {
     transaction: txRecord,
@@ -138,11 +156,14 @@ export async function saveExpense({
   kasbonName = '',
   kasbonBorrowerType = KASBON_BORROWER_TYPES.PELANGGAN,
   kasbonEmployeeId = null,
+  qtyNote = '',
+  receiptPhoto = '',
   notes = '',
 }) {
   const cleanName = String(itemName || '').trim();
   const cleanAmount = Math.round(Number(amount) || 0);
   const cleanKasbonName = String(kasbonName || '').trim();
+  const cleanQtyNote = String(qtyNote || '').trim();
   const cleanNotes = String(notes || '').trim();
 
   if (!cleanName) {
@@ -155,10 +176,10 @@ export async function saveExpense({
     throw new Error('Nama orang yang kasbon wajib diisi.');
   }
 
-  let combinedNotes = cleanNotes;
+  let combinedNotes = [cleanQtyNote, cleanNotes].filter(Boolean).join(' — ');
   if (category === EXPENSE_CATEGORIES.KASBON) {
-    combinedNotes = cleanNotes
-      ? `Kasbon: ${cleanKasbonName} — ${cleanNotes}`
+    combinedNotes = combinedNotes
+      ? `Kasbon: ${cleanKasbonName} — ${combinedNotes}`
       : `Kasbon: ${cleanKasbonName}`;
   }
 
@@ -167,6 +188,10 @@ export async function saveExpense({
     category,
     amount: cleanAmount,
     source,
+    qty_note: cleanQtyNote,
+    receipt_photo: receiptPhoto || '',
+    status: TRANSACTION_STATUS.COMPLETED,
+    void_reason: null,
     notes: combinedNotes,
     sync_status: SYNC_STATUS.PENDING,
   });
@@ -274,8 +299,10 @@ export async function getTodaySummary(referenceDate = new Date()) {
     (tx) => tx.status === TRANSACTION_STATUS.VOIDED
   );
 
-  const todayExpenses = allExpenses.filter((exp) =>
-    isSameLocalDay(exp.created_at, referenceDate)
+  const todayExpenses = allExpenses.filter(
+    (exp) =>
+      isSameLocalDay(exp.created_at, referenceDate) &&
+      exp.status !== TRANSACTION_STATUS.VOIDED
   );
 
   let totalSales = 0;
@@ -403,14 +430,79 @@ export async function voidTransaction({ transactionId, reason }) {
     throw new Error('Transaksi ini sudah pernah dibatalkan.');
   }
 
-  await db.transactions.update(transactionId, {
+  await db.transaction(
+    'rw',
+    [db.transactions, db.transaction_items, db.menus],
+    async () => {
+      await db.transactions.update(transactionId, {
+        status: TRANSACTION_STATUS.VOIDED,
+        void_reason: cleanReason,
+        updated_at: new Date().toISOString(),
+        sync_status: SYNC_STATUS.PENDING,
+      });
+
+      // Kembalikan stok porsi harian otomatis bila menu memakai daily_stock
+      const items = await db.transaction_items
+        .where('transaction_id')
+        .equals(transactionId)
+        .toArray();
+      for (const item of items) {
+        if (!item.menu_id) continue;
+        const menu = await db.menus.get(item.menu_id);
+        if (menu && typeof menu.daily_stock === 'number') {
+          await db.menus.update(menu.id, {
+            daily_stock: menu.daily_stock + (Number(item.qty) || 0),
+            updated_at: new Date().toISOString(),
+            sync_status: SYNC_STATUS.PENDING,
+          });
+        }
+      }
+    }
+  );
+
+  return db.transactions.get(transactionId);
+}
+
+/**
+ * Membatalkan catatan belanja tanpa menghapus data (status menjadi 'voided' dengan alasan wajib).
+ */
+export async function voidExpense({ expenseId, reason }) {
+  const cleanReason = String(reason || '').trim();
+  if (!expenseId) throw new Error('Catatan belanja tidak ditemukan.');
+  if (!cleanReason) throw new Error('Alasan pembatalan wajib diisi.');
+
+  const existing = await db.expenses.get(expenseId);
+  if (!existing) throw new Error('Data belanja tidak ditemukan di HP ini.');
+  if (existing.status === TRANSACTION_STATUS.VOIDED) {
+    throw new Error('Catatan belanja ini sudah pernah dibatalkan.');
+  }
+
+  await db.expenses.update(expenseId, {
     status: TRANSACTION_STATUS.VOIDED,
     void_reason: cleanReason,
     updated_at: new Date().toISOString(),
     sync_status: SYNC_STATUS.PENDING,
   });
 
-  return db.transactions.get(transactionId);
+  return db.expenses.get(expenseId);
+}
+
+/**
+ * Mengatur stok porsi harian sebuah menu (null/kosong = tanpa batas).
+ */
+export async function setMenuDailyStock({ menuId, dailyStock }) {
+  if (!menuId) throw new Error('Menu tidak ditemukan.');
+  const value =
+    dailyStock === '' || dailyStock === null || dailyStock === undefined
+      ? null
+      : Math.max(0, Math.round(Number(dailyStock) || 0));
+
+  await db.menus.update(menuId, {
+    daily_stock: value,
+    updated_at: new Date().toISOString(),
+    sync_status: SYNC_STATUS.PENDING,
+  });
+  return db.menus.get(menuId);
 }
 
 /**

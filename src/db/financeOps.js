@@ -301,6 +301,7 @@ export async function getWalletBalances(ojolCommissionPct = getOjolCommissionPer
   }
 
   for (const exp of expenses) {
+    if (exp.status === TRANSACTION_STATUS.VOIDED) continue;
     const amt = Number(exp.amount) || 0;
     if (exp.source === EXPENSE_SOURCES.LACI) laci -= amt;
     else bank -= amt;
@@ -351,6 +352,7 @@ export async function getPeriodAnalytics({
   const completedTxIds = new Set(completedTx.map((tx) => tx.id));
 
   const expInRange = allExpenses.filter((exp) => {
+    if (exp.status === TRANSACTION_STATUS.VOIDED) return false;
     const dk = getRecordLocalDateKey(exp.created_at);
     return dk >= startDateKey && dk <= endDateKey;
   });
@@ -559,4 +561,73 @@ export function exportPeriodToCsv(analytics) {
   link.click();
   document.body.removeChild(link);
   URL.revokeObjectURL(url);
+}
+
+/**
+ * Memantau perbandingan harga belanja bahan pasar (terbaru vs belanja sebelumnya).
+ * Mendukung deteksi harga per satuan bila qty_note berisi angka (mis. "3 kg" -> Rp/kg).
+ */
+function parseQtyForUnitPrice(qtyNote = '') {
+  const match = String(qtyNote || '')
+    .trim()
+    .match(/^(\d+(?:[.,]\d+)?)\s*([a-zA-Z]+)?/);
+  if (!match) return null;
+  const qty = Number(match[1].replace(',', '.'));
+  if (!qty || qty <= 0) return null;
+  return { qty, unit: (match[2] || 'unit').toLowerCase() };
+}
+
+export async function getIngredientPriceTrends() {
+  const all = await db.expenses.toArray();
+  const bahanOnly = all
+    .filter(
+      (e) =>
+        e.category === EXPENSE_CATEGORIES.BAHAN &&
+        e.status !== TRANSACTION_STATUS.VOIDED
+    )
+    .sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
+
+  const grouped = new Map();
+  for (const exp of bahanOnly) {
+    const key = String(exp.item_name || '').trim().toLowerCase();
+    if (!key) continue;
+    if (!grouped.has(key)) grouped.set(key, []);
+    grouped.get(key).push(exp);
+  }
+
+  const results = [];
+  for (const list of grouped.values()) {
+    const latest = list[0];
+    const prev = list[1] || null;
+    const latestQty = parseQtyForUnitPrice(latest.qty_note);
+    const prevQty = prev ? parseQtyForUnitPrice(prev.qty_note) : null;
+
+    const latestUnitPrice = latestQty
+      ? Math.round(latest.amount / latestQty.qty)
+      : latest.amount;
+    const unitLabel = latestQty ? `/${latestQty.unit}` : '';
+
+    let delta = null;
+    if (prev) {
+      if (latestQty && prevQty && latestQty.unit === prevQty.unit) {
+        delta = latestUnitPrice - Math.round(prev.amount / prevQty.qty);
+      } else if (!latestQty && !prevQty) {
+        delta = latest.amount - prev.amount;
+      }
+    }
+
+    results.push({
+      id: latest.id,
+      name: latest.item_name,
+      latestAmount: latest.amount,
+      latestQtyNote: latest.qty_note || '',
+      latestUnitPrice,
+      unitLabel,
+      latestDate: getRecordLocalDateKey(latest.created_at),
+      delta,
+      buyCount: list.length,
+    });
+  }
+
+  return results.sort((a, b) => b.buyCount - a.buyCount).slice(0, 8);
 }

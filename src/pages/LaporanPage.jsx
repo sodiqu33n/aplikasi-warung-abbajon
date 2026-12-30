@@ -8,8 +8,11 @@ import {
   Cloud,
   Download,
   HardDrive,
+  Image as ImageIcon,
+  Printer,
   ReceiptText,
   RefreshCw,
+  ShoppingBasket,
   SlidersHorizontal,
   Smartphone,
   TrendingDown,
@@ -21,14 +24,18 @@ import {
 import { EmployeePayrollPanel } from '../components/EmployeePayrollPanel';
 import { FinanceAnalyticsPanel } from '../components/FinanceAnalyticsPanel';
 import { MenuManagerPanel } from '../components/MenuManagerPanel';
+import { PhotoLightbox } from '../components/PhotoLightbox';
+import { ReceiptModal } from '../components/ReceiptModal';
 import { VoidTransactionSheet } from '../components/VoidTransactionSheet';
 import {
+  EXPENSE_SOURCES,
   getLocalDatabaseSummary,
   ORDER_TYPES,
   PAYMENT_METHODS,
   TRANSACTION_STATUS,
 } from '../db/db';
 import {
+  getTodayExpenses,
   getTodaySummary,
   getTodayTransactionsWithItems,
   voidTransaction,
@@ -58,6 +65,8 @@ export function LaporanPage() {
 
   const [selectedTxToVoid, setSelectedTxToVoid] = useState(null);
   const [voidNotice, setVoidNotice] = useState('');
+  const [receiptTx, setReceiptTx] = useState(null);
+  const [lightboxPhoto, setLightboxPhoto] = useState(null);
 
   const dbSummary = useLiveQuery(() => getLocalDatabaseSummary(), [], {
     menus: 0,
@@ -90,6 +99,8 @@ export function LaporanPage() {
     [],
     []
   );
+
+  const localExpenses = useLiveQuery(() => getTodayExpenses(), [], []);
 
   const loadCloudData = async () => {
     setCloudState((prev) => ({ ...prev, loading: true, error: '' }));
@@ -131,6 +142,8 @@ export function LaporanPage() {
     isCloudMode && cloudState.data
       ? cloudState.data.transactions
       : localTransactions;
+  const activeExpenses =
+    isCloudMode && cloudState.data ? cloudState.data.expenses : localExpenses;
 
   const dataRows = [
     { label: 'Daftar Menu Utama', value: `${dbSummary.menus} menu` },
@@ -524,18 +537,26 @@ export function LaporanPage() {
                           <strong>Alasan batal:</strong> {tx.void_reason || '-'}
                         </div>
                       ) : (
-                        !isCloudMode && (
-                          <div className="mt-2.5 border-t border-stone-100 pt-2.5">
+                        <div className="mt-2.5 flex gap-2 border-t border-stone-100 pt-2.5">
+                          <button
+                            type="button"
+                            onClick={() => setReceiptTx(tx)}
+                            className="flex min-h-[46px] flex-1 items-center justify-center gap-1.5 rounded-xl border border-stone-200 bg-stone-50 px-3 text-xs font-extrabold text-stone-800 hover:bg-stone-100 active:scale-[0.98]"
+                          >
+                            <Printer className="h-4 w-4" />
+                            <span>Struk</span>
+                          </button>
+                          {!isCloudMode && (
                             <button
                               type="button"
                               onClick={() => setSelectedTxToVoid(tx)}
-                              className="flex min-h-[48px] w-full items-center justify-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50/70 px-3 text-xs font-extrabold text-rose-700 transition hover:bg-rose-100 active:scale-[0.98]"
+                              className="flex min-h-[46px] flex-1 items-center justify-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50/70 px-3 text-xs font-extrabold text-rose-700 transition hover:bg-rose-100 active:scale-[0.98]"
                             >
                               <Ban className="h-4 w-4" />
-                              <span>Batalkan Transaksi (Void)</span>
+                              <span>Batalkan</span>
                             </button>
-                          </div>
-                        )
+                          )}
+                        </div>
                       )}
                     </article>
                   );
@@ -543,6 +564,91 @@ export function LaporanPage() {
               </div>
             )}
           </section>
+
+          {/* Belanja & Bukti Nota Hari Ini (Tampil Lokal maupun Cloud!) */}
+          {activeExpenses.length > 0 && (
+            <section
+              aria-label="Belanja dan bukti nota hari ini"
+              className="space-y-2.5"
+            >
+              <div className="flex items-center gap-1.5">
+                <ShoppingBasket className="h-4 w-4 text-[#9A3412]" />
+                <h3 className="text-sm font-extrabold text-stone-800">
+                  Belanja &amp; Bukti Nota Hari Ini ({activeExpenses.length})
+                </h3>
+              </div>
+
+              <div className="space-y-2">
+                {activeExpenses.map((exp) => {
+                  const isVoided = exp.status === TRANSACTION_STATUS.VOIDED;
+                  return (
+                    <article
+                      key={exp.id}
+                      className={`rounded-2xl border p-3.5 text-xs shadow-xs ${
+                        isVoided
+                          ? 'border-rose-200 bg-rose-50/40'
+                          : 'border-stone-200 bg-white'
+                      }`}
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <p
+                            className={`truncate text-sm font-extrabold ${
+                              isVoided
+                                ? 'text-stone-400 line-through'
+                                : 'text-stone-900'
+                            }`}
+                          >
+                            {exp.item_name}
+                          </p>
+                          <p className="mt-0.5 text-[11px] text-stone-500">
+                            {formatJam(exp.created_at)} •{' '}
+                            {exp.source === EXPENSE_SOURCES.LACI
+                              ? 'Uang Laci'
+                              : 'Transfer'}
+                            {isVoided ? ' • Dibatalkan' : ''}
+                          </p>
+                          {exp.notes && (
+                            <p className="mt-1 text-stone-600">{exp.notes}</p>
+                          )}
+                          {isVoided && exp.void_reason && (
+                            <p className="mt-1 text-rose-800">
+                              Alasan batal: <strong>{exp.void_reason}</strong>
+                            </p>
+                          )}
+                        </div>
+                        <p
+                          className={`shrink-0 text-sm font-extrabold ${
+                            isVoided
+                              ? 'text-stone-400 line-through'
+                              : 'text-rose-700'
+                          }`}
+                        >
+                          -{formatRupiah(exp.amount)}
+                        </p>
+                      </div>
+
+                      {exp.receipt_photo && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setLightboxPhoto({
+                              src: exp.receipt_photo,
+                              title: `Nota ${exp.item_name} (${formatRupiah(exp.amount)})`,
+                            })
+                          }
+                          className="mt-2.5 inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-sky-200 bg-sky-50 px-3 text-[11px] font-extrabold text-sky-800 hover:bg-sky-100"
+                        >
+                          <ImageIcon className="h-3.5 w-3.5" />
+                          <span>Lihat Foto Nota</span>
+                        </button>
+                      )}
+                    </article>
+                  );
+                })}
+              </div>
+            </section>
+          )}
 
           {/* Status Penyimpanan Lokal di HP */}
           <section
@@ -620,6 +726,19 @@ export function LaporanPage() {
             transaction={selectedTxToVoid}
             onClose={() => setSelectedTxToVoid(null)}
             onConfirmVoid={handleConfirmVoid}
+          />
+
+          {/* Modal Struk Pembelian 58mm / WhatsApp */}
+          <ReceiptModal
+            transaction={receiptTx}
+            onClose={() => setReceiptTx(null)}
+          />
+
+          {/* Modal Zoom Foto Nota Belanja */}
+          <PhotoLightbox
+            src={lightboxPhoto?.src}
+            title={lightboxPhoto?.title}
+            onClose={() => setLightboxPhoto(null)}
           />
         </>
       )}

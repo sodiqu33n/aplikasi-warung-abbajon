@@ -1,29 +1,36 @@
 import { useMemo, useRef, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import {
+  Ban,
   Banknote,
   Building2,
+  Camera,
   CheckCircle2,
   Clock,
   HandCoins,
   Home,
+  Image as ImageIcon,
   ShoppingBag,
   ShoppingBasket,
+  Trash2,
   UserRound,
   X,
   Zap,
 } from 'lucide-react';
+import { PhotoLightbox } from '../components/PhotoLightbox';
 import {
   db,
   EXPENSE_CATEGORIES,
   EXPENSE_SOURCES,
   KASBON_BORROWER_TYPES,
   KASBON_STATUS,
+  TRANSACTION_STATUS,
 } from '../db/db';
-import { getTodayExpenses, saveExpense } from '../db/operations';
+import { getTodayExpenses, saveExpense, voidExpense } from '../db/operations';
 import { getAllKasbons, markKasbonPaid } from '../db/payrollOps';
 import { useSync } from '../hooks/useSync';
 import { formatJam, formatRupiah } from '../utils/format';
+import { compressReceiptImage } from '../utils/imageCompress';
 
 const CATEGORY_OPTIONS = [
   {
@@ -76,6 +83,11 @@ export function BelanjaPage() {
   const [kasbonEmployeeId, setKasbonEmployeeId] = useState('');
   const [qtyUnit, setQtyUnit] = useState('');
   const [notes, setNotes] = useState('');
+  const [receiptPhoto, setReceiptPhoto] = useState('');
+  const [isCompressingPhoto, setIsCompressingPhoto] = useState(false);
+  const [lightboxPhoto, setLightboxPhoto] = useState(null);
+  const [voidTargetExp, setVoidTargetExp] = useState(null);
+  const [voidExpReason, setVoidExpReason] = useState('');
   const [isSaving, setIsSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
@@ -116,6 +128,7 @@ export function BelanjaPage() {
     let laci = 0;
     let transfer = 0;
     for (const exp of todayExpenses) {
+      if (exp.status === TRANSACTION_STATUS.VOIDED) continue;
       const val = Number(exp.amount) || 0;
       total += val;
       if (exp.source === EXPENSE_SOURCES.LACI) {
@@ -146,6 +159,22 @@ export function BelanjaPage() {
     setErrorMsg('');
   };
 
+  const handlePhotoPick = async (event) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    setErrorMsg('');
+    try {
+      setIsCompressingPhoto(true);
+      const compressed = await compressReceiptImage(file);
+      setReceiptPhoto(compressed);
+    } catch (err) {
+      setErrorMsg(err?.message || 'Gagal memproses foto nota.');
+    } finally {
+      setIsCompressingPhoto(false);
+    }
+  };
+
   const handleSubmit = async (event) => {
     event.preventDefault();
     setErrorMsg('');
@@ -153,9 +182,6 @@ export function BelanjaPage() {
 
     try {
       setIsSaving(true);
-      const combinedNote = [qtyUnit.trim(), notes.trim()]
-        .filter(Boolean)
-        .join(' — ');
       const saved = await saveExpense({
         itemName:
           itemName.trim() ||
@@ -171,7 +197,9 @@ export function BelanjaPage() {
           kasbonBorrowerType === KASBON_BORROWER_TYPES.KARYAWAN
             ? kasbonEmployeeId || null
             : null,
-        notes: combinedNote,
+        qtyNote: qtyUnit.trim(),
+        receiptPhoto,
+        notes: notes.trim(),
       });
 
       const sourceLabel =
@@ -188,11 +216,31 @@ export function BelanjaPage() {
       setKasbonEmployeeId('');
       setQtyUnit('');
       setNotes('');
+      setReceiptPhoto('');
       triggerSync();
     } catch (error) {
       setErrorMsg(error?.message || 'Gagal menyimpan catatan belanja.');
     } finally {
       setIsSaving(false);
+    }
+  };
+
+  const handleConfirmVoidExpense = async (event) => {
+    event.preventDefault();
+    if (!voidTargetExp || !voidExpReason.trim()) return;
+    try {
+      await voidExpense({
+        expenseId: voidTargetExp.id,
+        reason: voidExpReason.trim(),
+      });
+      setSuccessMsg(
+        `Belanja "${voidTargetExp.item_name}" ditandai Batal (alasan: ${voidExpReason.trim()}).`
+      );
+      setVoidTargetExp(null);
+      setVoidExpReason('');
+      triggerSync();
+    } catch (err) {
+      setErrorMsg(err?.message || 'Gagal membatalkan belanja.');
     }
   };
 
@@ -550,6 +598,65 @@ export function BelanjaPage() {
           </div>
         </div>
 
+        {/* Foto Nota / Struk Belanja (Opsional) */}
+        <div>
+          <p className="text-xs font-bold text-stone-700">
+            Foto Nota / Struk (Opsional)
+          </p>
+          {receiptPhoto ? (
+            <div className="mt-1.5 flex items-center justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50/70 p-2.5">
+              <button
+                type="button"
+                onClick={() =>
+                  setLightboxPhoto({
+                    src: receiptPhoto,
+                    title: itemName || 'Pratinjau Foto Nota',
+                  })
+                }
+                className="flex min-w-0 items-center gap-2.5 text-left"
+              >
+                <img
+                  src={receiptPhoto}
+                  alt="Pratinjau nota"
+                  className="h-12 w-12 shrink-0 rounded-lg border border-stone-200 object-cover"
+                />
+                <div className="min-w-0">
+                  <p className="text-xs font-extrabold text-emerald-900">
+                    Foto nota siap disimpan
+                  </p>
+                  <p className="text-[11px] text-emerald-700">
+                    Ketuk gambar untuk perbesar
+                  </p>
+                </div>
+              </button>
+              <button
+                type="button"
+                onClick={() => setReceiptPhoto('')}
+                aria-label="Hapus foto nota"
+                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white text-rose-600 shadow-xs hover:bg-rose-50"
+              >
+                <Trash2 className="h-4 w-4" />
+              </button>
+            </div>
+          ) : (
+            <label className="mt-1.5 flex min-h-[48px] cursor-pointer items-center justify-center gap-2 rounded-xl border border-dashed border-stone-300 bg-stone-50 px-3 text-xs font-bold text-stone-700 transition hover:border-[#9A3412] hover:bg-orange-50/40 hover:text-[#9A3412]">
+              <Camera className="h-4 w-4" />
+              <span>
+                {isCompressingPhoto
+                  ? 'Memproses foto nota...'
+                  : 'Ambil / Pilih Foto Nota'}
+              </span>
+              <input
+                type="file"
+                accept="image/*"
+                capture="environment"
+                onChange={handlePhotoPick}
+                className="hidden"
+              />
+            </label>
+          )}
+        </div>
+
         {errorMsg && (
           <p className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-bold text-rose-800">
             {errorMsg}
@@ -604,14 +711,25 @@ export function BelanjaPage() {
             {todayExpenses.map((exp) => {
               const catInfo =
                 categoryMap[exp.category] || categoryMap[EXPENSE_CATEGORIES.BAHAN];
+              const isVoided = exp.status === TRANSACTION_STATUS.VOIDED;
               return (
                 <article
                   key={exp.id}
-                  className="rounded-2xl border border-stone-200 bg-white p-3.5 shadow-xs"
+                  className={`rounded-2xl border p-3.5 shadow-xs ${
+                    isVoided
+                      ? 'border-rose-200 bg-rose-50/40'
+                      : 'border-stone-200 bg-white'
+                  }`}
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
-                      <p className="truncate text-sm font-extrabold text-stone-900">
+                      <p
+                        className={`truncate text-sm font-extrabold ${
+                          isVoided
+                            ? 'text-stone-400 line-through'
+                            : 'text-stone-900'
+                        }`}
+                      >
                         {exp.item_name}
                       </p>
                       <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
@@ -631,6 +749,11 @@ export function BelanjaPage() {
                             ? 'Uang Laci'
                             : 'Transfer'}
                         </span>
+                        {isVoided && (
+                          <span className="rounded-full bg-rose-600 px-2 py-0.5 text-[10px] font-extrabold text-white">
+                            Dibatalkan
+                          </span>
+                        )}
                         <span className="inline-flex items-center gap-1 text-[11px] text-stone-500">
                           <Clock className="h-3 w-3" />
                           {formatJam(exp.created_at)}
@@ -642,10 +765,51 @@ export function BelanjaPage() {
                         </p>
                       )}
                     </div>
-                    <p className="shrink-0 text-sm font-extrabold text-rose-700">
+                    <p
+                      className={`shrink-0 text-sm font-extrabold ${
+                        isVoided
+                          ? 'text-stone-400 line-through'
+                          : 'text-rose-700'
+                      }`}
+                    >
                       -{formatRupiah(exp.amount)}
                     </p>
                   </div>
+
+                  {isVoided ? (
+                    <p className="mt-2 border-t border-rose-200/70 pt-1.5 text-[11px] text-rose-800">
+                      Alasan batal: <strong>{exp.void_reason || '-'}</strong>
+                    </p>
+                  ) : (
+                    <div className="mt-2.5 flex items-center justify-end gap-1.5 border-t border-stone-100 pt-2">
+                      {exp.receipt_photo && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setLightboxPhoto({
+                              src: exp.receipt_photo,
+                              title: `Nota ${exp.item_name} (${formatRupiah(exp.amount)})`,
+                            })
+                          }
+                          className="inline-flex min-h-[38px] items-center gap-1 rounded-lg border border-sky-200 bg-sky-50 px-2.5 text-[11px] font-bold text-sky-800 hover:bg-sky-100"
+                        >
+                          <ImageIcon className="h-3.5 w-3.5" />
+                          <span>Lihat Nota</span>
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setVoidTargetExp(exp);
+                          setVoidExpReason('');
+                        }}
+                        className="inline-flex min-h-[38px] items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2.5 text-[11px] font-bold text-rose-700 hover:bg-rose-100"
+                      >
+                        <Ban className="h-3.5 w-3.5" />
+                        <span>Batal</span>
+                      </button>
+                    </div>
+                  )}
                 </article>
               );
             })}
@@ -739,6 +903,71 @@ export function BelanjaPage() {
             })}
           </div>
         </section>
+      )}
+
+      {/* Modal Zoom Foto Nota */}
+      <PhotoLightbox
+        src={lightboxPhoto?.src}
+        title={lightboxPhoto?.title}
+        onClose={() => setLightboxPhoto(null)}
+      />
+
+      {/* Modal Batalkan Catatan Belanja (Wajib Alasan) */}
+      {voidTargetExp && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Batalkan catatan belanja"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-stone-950/60 p-4 backdrop-blur-[1px]"
+          onClick={() => setVoidTargetExp(null)}
+        >
+          <form
+            onSubmit={handleConfirmVoidExpense}
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-[360px] space-y-3 rounded-3xl bg-white p-5 shadow-2xl"
+          >
+            <h3 className="text-base font-extrabold text-stone-900">
+              Batalkan Catatan Belanja?
+            </h3>
+            <p className="text-xs text-stone-600">
+              <strong>{voidTargetExp.item_name}</strong> (
+              {formatRupiah(voidTargetExp.amount)}) akan ditandai{' '}
+              <strong>Batal</strong> dan dikembalikan ke hitungan laci/saldo.
+            </p>
+            <div>
+              <label
+                htmlFor="void-exp-reason"
+                className="block text-xs font-bold text-stone-700"
+              >
+                Alasan Pembatalan *
+              </label>
+              <input
+                id="void-exp-reason"
+                type="text"
+                placeholder="Mis. Salah ketik nominal / dobel catat"
+                value={voidExpReason}
+                onChange={(e) => setVoidExpReason(e.target.value)}
+                className="mt-1 min-h-[48px] w-full rounded-xl border border-stone-300 bg-stone-50 px-3 text-sm text-stone-900 outline-none focus:border-rose-500 focus:bg-white"
+              />
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => setVoidTargetExp(null)}
+                className="min-h-[46px] rounded-xl border border-stone-200 bg-stone-50 text-xs font-extrabold text-stone-700"
+              >
+                Tutup
+              </button>
+              <button
+                type="submit"
+                disabled={!voidExpReason.trim()}
+                className="min-h-[46px] rounded-xl bg-rose-600 text-xs font-extrabold text-white disabled:bg-stone-300 disabled:text-stone-500"
+              >
+                Ya, Batalkan
+              </button>
+            </div>
+          </form>
+        </div>
       )}
     </div>
   );

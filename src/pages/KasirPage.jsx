@@ -3,10 +3,12 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import {
   Ban,
   Bookmark,
+  Boxes,
   CheckCircle2,
   Clock,
   Coffee,
   Package,
+  Printer,
   ReceiptText,
   Soup,
   Trash2,
@@ -14,8 +16,10 @@ import {
   X,
 } from 'lucide-react';
 import { CartFloatingBar } from '../components/CartFloatingBar';
+import { DailyStockSheet } from '../components/DailyStockSheet';
 import { MenuModifierSheet } from '../components/MenuModifierSheet';
 import { PaymentSheet } from '../components/PaymentSheet';
+import { ReceiptModal } from '../components/ReceiptModal';
 import { VoidTransactionSheet } from '../components/VoidTransactionSheet';
 import { useAuth } from '../contexts/AuthContext';
 import {
@@ -96,6 +100,8 @@ export function KasirPage() {
   const [successNotice, setSuccessNotice] = useState(null);
   const [txToVoid, setTxToVoid] = useState(null);
   const [activeOpenBill, setActiveOpenBill] = useState(null);
+  const [receiptTx, setReceiptTx] = useState(null);
+  const [isStockSheetOpen, setIsStockSheetOpen] = useState(false);
 
   const menus = useLiveQuery(
     () => db.menus.orderBy('sort_order').toArray(),
@@ -225,7 +231,7 @@ export function KasirPage() {
   };
 
   const handleConfirmPayment = async ({ paymentMethod, cashReceived }) => {
-    const { transaction } = await saveTransaction({
+    const { transaction, items: savedItems } = await saveTransaction({
       orderType,
       includeTakeawayFee,
       paymentMethod,
@@ -233,6 +239,20 @@ export function KasirPage() {
       items: cartItems,
       cashierId: user?.id || 'kasir_lokal',
     });
+
+    const fullReceiptObj = {
+      ...transaction,
+      items: savedItems.map((it) => ({
+        ...it,
+        toppings: (() => {
+          try {
+            return JSON.parse(it.toppings_json || '[]');
+          } catch {
+            return [];
+          }
+        })(),
+      })),
+    };
 
     if (activeOpenBill?.id) {
       await deleteOpenBill(activeOpenBill.id);
@@ -249,6 +269,7 @@ export function KasirPage() {
       paymentMethod: transaction.payment_method,
       cashReceived: transaction.cash_received,
       changeAmount: transaction.change_amount,
+      receiptTx: fullReceiptObj,
     });
 
     // Kirim latar belakang ke cloud bila online & terhubung Supabase
@@ -311,6 +332,16 @@ export function KasirPage() {
                   </>
                 )}
               </p>
+              {successNotice.receiptTx && (
+                <button
+                  type="button"
+                  onClick={() => setReceiptTx(successNotice.receiptTx)}
+                  className="mt-2 inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-emerald-700 px-3 text-xs font-extrabold text-white shadow-xs hover:bg-emerald-800 active:scale-95"
+                >
+                  <Printer className="h-3.5 w-3.5" />
+                  <span>Cetak / Kirim Struk</span>
+                </button>
+              )}
             </div>
           </div>
           <button
@@ -330,9 +361,19 @@ export function KasirPage() {
           <h2 className="text-base font-extrabold text-stone-900">
             Kasir Kilat
           </h2>
-          <span className="rounded-full bg-orange-100 px-2.5 py-0.5 text-[11px] font-bold text-[#9A3412]">
-            {activeTodayTransactions.length} transaksi hari ini
-          </span>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setIsStockSheetOpen(true)}
+              className="inline-flex min-h-[34px] items-center gap-1 rounded-full border border-stone-200 bg-stone-50 px-2.5 text-[11px] font-bold text-stone-700 hover:border-orange-300 hover:bg-orange-50 hover:text-[#9A3412]"
+            >
+              <Boxes className="h-3.5 w-3.5" />
+              <span>Stok</span>
+            </button>
+            <span className="rounded-full bg-orange-100 px-2.5 py-0.5 text-[11px] font-bold text-[#9A3412]">
+              {activeTodayTransactions.length} transaksi
+            </span>
+          </div>
         </div>
 
         {/* Toggle sekali ketuk Makan di Tempat vs Bungkus */}
@@ -475,13 +516,18 @@ export function KasirPage() {
               CATEGORY_META[MENU_CATEGORIES.MIE_AYAM];
             const CategoryIcon = meta.Icon;
             const qtyInCart = cartQtyByMenu[menu.id] || 0;
+            const hasStock = typeof menu.daily_stock === 'number';
+            const stockOut = hasStock && menu.daily_stock <= 0;
+            const stockLow = hasStock && menu.daily_stock > 0 && menu.daily_stock <= 5;
 
             return (
               <button
                 key={menu.id}
                 type="button"
                 onClick={() => setActiveMenu(menu)}
-                className={`relative flex min-h-[112px] flex-col justify-between rounded-2xl border p-3.5 text-left shadow-xs transition active:scale-[0.97] ${meta.cardClass}`}
+                className={`relative flex min-h-[112px] flex-col justify-between rounded-2xl border p-3.5 text-left shadow-xs transition active:scale-[0.97] ${meta.cardClass} ${
+                  stockOut ? 'opacity-65' : ''
+                }`}
               >
                 <div className="flex items-center justify-between gap-1">
                   <span
@@ -490,11 +536,23 @@ export function KasirPage() {
                     <CategoryIcon className="h-3 w-3" />
                     {meta.label}
                   </span>
-                  {qtyInCart > 0 && (
+                  {qtyInCart > 0 ? (
                     <span className="flex h-6 min-w-[24px] items-center justify-center rounded-full bg-[#9A3412] px-1.5 text-xs font-extrabold text-white shadow-xs">
                       {qtyInCart}
                     </span>
-                  )}
+                  ) : hasStock ? (
+                    <span
+                      className={`rounded-full px-2 py-0.5 text-[10px] font-extrabold ${
+                        stockOut
+                          ? 'bg-rose-600 text-white'
+                          : stockLow
+                            ? 'bg-amber-500 text-white'
+                            : 'bg-white/90 text-stone-700'
+                      }`}
+                    >
+                      {stockOut ? 'Habis' : `Sisa ${menu.daily_stock}`}
+                    </span>
+                  ) : null}
                 </div>
 
                 <div className="mt-2.5">
@@ -634,14 +692,24 @@ export function KasirPage() {
                           <span>Pembayaran non-tunai</span>
                         )}
                       </p>
-                      <button
-                        type="button"
-                        onClick={() => setTxToVoid(tx)}
-                        className="inline-flex min-h-[40px] shrink-0 items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2.5 text-[11px] font-bold text-rose-700 hover:bg-rose-100 active:scale-95"
-                      >
-                        <Ban className="h-3.5 w-3.5" />
-                        <span>Batalkan</span>
-                      </button>
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setReceiptTx(tx)}
+                          className="inline-flex min-h-[40px] items-center gap-1 rounded-lg border border-stone-200 bg-stone-50 px-2.5 text-[11px] font-bold text-stone-700 hover:bg-stone-100 active:scale-95"
+                        >
+                          <Printer className="h-3.5 w-3.5" />
+                          <span>Struk</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setTxToVoid(tx)}
+                          className="inline-flex min-h-[40px] items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2.5 text-[11px] font-bold text-rose-700 hover:bg-rose-100 active:scale-95"
+                        >
+                          <Ban className="h-3.5 w-3.5" />
+                          <span>Batal</span>
+                        </button>
+                      </div>
                     </div>
                   )}
                 </article>
@@ -688,6 +756,20 @@ export function KasirPage() {
         transaction={txToVoid}
         onClose={() => setTxToVoid(null)}
         onConfirmVoid={handleConfirmVoid}
+      />
+
+      {/* Modal Pratinjau & Cetak Struk 58mm / WhatsApp */}
+      <ReceiptModal
+        transaction={receiptTx}
+        onClose={() => setReceiptTx(null)}
+      />
+
+      {/* Sheet Atur Stok Porsi Harian */}
+      <DailyStockSheet
+        isOpen={isStockSheetOpen}
+        menus={activeMenus}
+        onClose={() => setIsStockSheetOpen(false)}
+        onSaved={() => triggerSync()}
       />
     </div>
   );

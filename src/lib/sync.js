@@ -438,6 +438,7 @@ export async function fetchCloudDashboardToday(referenceDate = new Date()) {
   let priveExpenses = 0;
 
   for (const exp of expenses) {
+    if (exp.status === TRANSACTION_STATUS.VOIDED) continue;
     const amt = Number(exp.amount) || 0;
     totalExpenses += amt;
     if (exp.source === EXPENSE_SOURCES.LACI) laciExpenses += amt;

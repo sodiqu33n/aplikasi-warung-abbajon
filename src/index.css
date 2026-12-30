@@ -21,3 +21,31 @@
 .safe-top {
   padding-top: max(0.75rem, env(safe-area-inset-top));
 }
+
+/* Format khusus cetak struk thermal 58mm */
+@media print {
+  @page {
+    size: 58mm auto;
+    margin: 2mm;
+  }
+
+  body {
+    background: #ffffff !important;
+  }
+
+  body * {
+    visibility: hidden;
+  }
+
+  #printable-receipt,
+  #printable-receipt * {
+    visibility: visible;
+  }
+
+  #printable-receipt {
+    position: fixed;
+    left: 0;
+    top: 0;
+    width: 54mm;
+  }
+}
