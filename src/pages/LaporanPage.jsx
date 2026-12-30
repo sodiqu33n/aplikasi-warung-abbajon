@@ -1,20 +1,43 @@
+import { useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import {
+  Ban,
   CheckCircle2,
+  Clock,
   Download,
   HardDrive,
+  ReceiptText,
   Smartphone,
   TrendingDown,
   TrendingUp,
   Wallet,
+  X,
 } from 'lucide-react';
-import { getLocalDatabaseSummary } from '../db/db';
-import { getTodaySummary } from '../db/operations';
+import { VoidTransactionSheet } from '../components/VoidTransactionSheet';
+import {
+  getLocalDatabaseSummary,
+  ORDER_TYPES,
+  PAYMENT_METHODS,
+  TRANSACTION_STATUS,
+} from '../db/db';
+import {
+  getTodaySummary,
+  getTodayTransactionsWithItems,
+  voidTransaction,
+} from '../db/operations';
 import { usePwaInstall } from '../hooks/usePwaInstall';
-import { formatRupiah, formatTanggalHariIni } from '../utils/format';
+import { formatJam, formatRupiah, formatTanggalHariIni } from '../utils/format';
+
+const PAYMENT_LABELS = {
+  [PAYMENT_METHODS.CASH]: 'Tunai',
+  [PAYMENT_METHODS.QRIS]: 'QRIS',
+  [PAYMENT_METHODS.OJOL]: 'Ojol',
+};
 
 export function LaporanPage() {
   const { canInstall, isInstalled, promptInstall } = usePwaInstall();
+  const [selectedTxToVoid, setSelectedTxToVoid] = useState(null);
+  const [voidNotice, setVoidNotice] = useState('');
 
   const dbSummary = useLiveQuery(() => getLocalDatabaseSummary(), [], {
     menus: 0,
@@ -27,13 +50,30 @@ export function LaporanPage() {
   });
 
   const today = useLiveQuery(() => getTodaySummary(), [], {
+    transactionCount: 0,
+    voidedCount: 0,
     totalSales: 0,
     cashSales: 0,
+    qrisSales: 0,
+    ojolSales: 0,
     nonCashSales: 0,
     totalExpenses: 0,
     priveExpenses: 0,
     netCash: 0,
   });
+
+  const todayTransactions = useLiveQuery(
+    () => getTodayTransactionsWithItems(),
+    [],
+    []
+  );
+
+  const handleConfirmVoid = async ({ transactionId, reason }) => {
+    await voidTransaction({ transactionId, reason });
+    setVoidNotice(
+      `Transaksi ditandai Batal (alasan: "${reason}"). Data tetap tersimpan sebagai catatan pembatalan.`
+    );
+  };
 
   const dataRows = [
     { label: 'Daftar Menu Utama', value: `${dbSummary.menus} menu` },
@@ -49,16 +89,44 @@ export function LaporanPage() {
 
   return (
     <div className="space-y-4">
-      {/* Header Laporan */}
-      <section className="rounded-2xl border border-orange-200/80 bg-white p-4 shadow-xs">
-        <h2 className="text-lg font-extrabold text-stone-900">
-          Laporan Harian
-        </h2>
-        <p className="mt-0.5 text-xs text-stone-600">
-          Ringkasan catatan hari ini ({formatTanggalHariIni()}).
-        </p>
+      {/* Pemberitahuan pembatalan berhasil */}
+      {voidNotice && (
+        <div
+          role="status"
+          className="flex items-start justify-between gap-2 rounded-2xl border border-amber-300 bg-amber-50 p-3.5 text-amber-950 shadow-xs"
+        >
+          <div className="flex items-start gap-2">
+            <Ban className="mt-0.5 h-5 w-5 shrink-0 text-rose-600" />
+            <p className="text-xs font-bold leading-relaxed">{voidNotice}</p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setVoidNotice('')}
+            aria-label="Tutup pemberitahuan pembatalan"
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-amber-800 hover:bg-amber-100"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+      )}
 
-        {/* Kartu Ringkasan Uang Masuk, Belanja, Uang Bersih */}
+      {/* Header Laporan & Ringkasan Harian */}
+      <section className="rounded-2xl border border-orange-200/80 bg-white p-4 shadow-xs">
+        <div className="flex items-start justify-between gap-2">
+          <div>
+            <h2 className="text-lg font-extrabold text-stone-900">
+              Laporan Harian
+            </h2>
+            <p className="mt-0.5 text-xs text-stone-600">
+              Ringkasan hari ini ({formatTanggalHariIni()}).
+            </p>
+          </div>
+          <span className="shrink-0 rounded-full bg-orange-100 px-2.5 py-0.5 text-[11px] font-bold text-[#9A3412]">
+            {today.transactionCount} aktif
+          </span>
+        </div>
+
+        {/* Kartu Ringkasan: Total Omzet, Total Belanja, Estimasi Uang Bersih */}
         <div className="mt-3.5 grid grid-cols-1 gap-2.5">
           <div className="rounded-xl border border-emerald-200 bg-emerald-50/80 px-3.5 py-3">
             <div className="flex items-center justify-between gap-2">
@@ -66,22 +134,36 @@ export function LaporanPage() {
                 <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-emerald-600 text-white">
                   <TrendingUp className="h-5 w-5" />
                 </span>
-                <p className="text-xs font-semibold text-emerald-950">
-                  Uang Masuk Hari Ini
-                </p>
+                <div>
+                  <p className="text-xs font-semibold text-emerald-950">
+                    Total Omzet Hari Ini
+                  </p>
+                  <p className="text-[11px] text-emerald-800">
+                    Uang masuk transaksi selesai
+                  </p>
+                </div>
               </div>
-              <p className="shrink-0 text-base font-extrabold text-emerald-900">
+              <p
+                data-testid="laporan-total-omzet"
+                className="shrink-0 text-base font-extrabold text-emerald-900"
+              >
                 {formatRupiah(today.totalSales)}
               </p>
             </div>
-            <div className="mt-2.5 flex items-center justify-between border-t border-emerald-200/70 pt-2 text-[11px] text-emerald-900">
-              <span>
-                Tunai: <strong>{formatRupiah(today.cashSales)}</strong>
-              </span>
-              <span>
-                QRIS &amp; Ojol:{' '}
-                <strong>{formatRupiah(today.nonCashSales)}</strong>
-              </span>
+
+            <div className="mt-2.5 grid grid-cols-3 gap-1.5 border-t border-emerald-200/70 pt-2 text-[11px] text-emerald-950">
+              <div>
+                <p className="text-emerald-800">Tunai</p>
+                <p className="font-extrabold">{formatRupiah(today.cashSales)}</p>
+              </div>
+              <div>
+                <p className="text-emerald-800">QRIS</p>
+                <p className="font-extrabold">{formatRupiah(today.qrisSales)}</p>
+              </div>
+              <div>
+                <p className="text-emerald-800">Ojol</p>
+                <p className="font-extrabold">{formatRupiah(today.ojolSales)}</p>
+              </div>
             </div>
           </div>
 
@@ -89,14 +171,17 @@ export function LaporanPage() {
             <div className="rounded-xl border border-rose-200 bg-rose-50/80 p-3">
               <div className="flex items-center gap-1.5 text-rose-800">
                 <TrendingDown className="h-4 w-4 shrink-0" />
-                <span className="text-xs font-semibold">Belanja Hari Ini</span>
+                <span className="text-xs font-semibold">Total Belanja</span>
               </div>
-              <p className="mt-1.5 text-base font-extrabold text-rose-950">
+              <p
+                data-testid="laporan-total-belanja"
+                className="mt-1.5 text-base font-extrabold text-rose-950"
+              >
                 {formatRupiah(today.totalExpenses)}
               </p>
               {today.priveExpenses > 0 && (
                 <p className="mt-0.5 text-[10px] text-rose-700">
-                  Termasuk Ambil Pribadi {formatRupiah(today.priveExpenses)}
+                  Prive: {formatRupiah(today.priveExpenses)}
                 </p>
               )}
             </div>
@@ -104,9 +189,14 @@ export function LaporanPage() {
             <div className="rounded-xl border border-orange-200 bg-orange-50/80 p-3">
               <div className="flex items-center gap-1.5 text-[#9A3412]">
                 <Wallet className="h-4 w-4 shrink-0" />
-                <span className="text-xs font-semibold">Uang Bersih</span>
+                <span className="text-xs font-semibold">
+                  Estimasi Uang Bersih
+                </span>
               </div>
-              <p className="mt-1.5 text-base font-extrabold text-stone-900">
+              <p
+                data-testid="laporan-uang-bersih"
+                className="mt-1.5 text-base font-extrabold text-stone-900"
+              >
                 {formatRupiah(today.netCash)}
               </p>
               <p className="mt-0.5 text-[10px] text-stone-500">
@@ -115,6 +205,137 @@ export function LaporanPage() {
             </div>
           </div>
         </div>
+      </section>
+
+      {/* Daftar Riwayat Transaksi Hari Ini + Fitur Batalkan Transaksi (Void) */}
+      <section aria-label="Riwayat transaksi hari ini" className="space-y-2.5">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5">
+            <ReceiptText className="h-4 w-4 text-[#9A3412]" />
+            <h3 className="text-sm font-extrabold text-stone-800">
+              Riwayat Transaksi Hari Ini ({todayTransactions.length})
+            </h3>
+          </div>
+          {today.voidedCount > 0 && (
+            <span className="rounded-full bg-rose-100 px-2.5 py-0.5 text-[11px] font-bold text-rose-800">
+              {today.voidedCount} batal
+            </span>
+          )}
+        </div>
+
+        {todayTransactions.length === 0 ? (
+          <div className="rounded-2xl border border-dashed border-stone-300 bg-white/70 p-4 text-center text-xs text-stone-500">
+            Belum ada transaksi hari ini. Transaksi dari Kasir akan muncul di
+            sini beserta tombol pembatalan jika diperlukan.
+          </div>
+        ) : (
+          <div className="space-y-2.5">
+            {todayTransactions.map((tx) => {
+              const isVoided = tx.status === TRANSACTION_STATUS.VOIDED;
+
+              return (
+                <article
+                  key={tx.id}
+                  className={`rounded-2xl border p-3.5 shadow-xs ${
+                    isVoided
+                      ? 'border-rose-200 bg-rose-50/40'
+                      : 'border-stone-200 bg-white'
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="inline-flex items-center gap-1 rounded-full bg-stone-100 px-2 py-0.5 text-[11px] font-semibold text-stone-700">
+                        <Clock className="h-3 w-3" />
+                        {formatJam(tx.created_at)}
+                      </span>
+                      <span className="rounded-full bg-orange-100 px-2 py-0.5 text-[11px] font-bold text-[#9A3412]">
+                        {tx.order_type === ORDER_TYPES.TAKEAWAY
+                          ? 'Bungkus'
+                          : 'Makan di Tempat'}
+                      </span>
+                      <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-bold text-emerald-800">
+                        {PAYMENT_LABELS[tx.payment_method] || tx.payment_method}
+                      </span>
+                      {isVoided && (
+                        <span className="rounded-full bg-rose-600 px-2 py-0.5 text-[11px] font-extrabold text-white">
+                          Dibatalkan
+                        </span>
+                      )}
+                    </div>
+
+                    <p
+                      className={`shrink-0 text-sm font-extrabold ${
+                        isVoided
+                          ? 'text-stone-400 line-through'
+                          : 'text-stone-900'
+                      }`}
+                    >
+                      {formatRupiah(tx.total_amount)}
+                    </p>
+                  </div>
+
+                  <ul
+                    className={`mt-2 space-y-1 text-xs ${
+                      isVoided ? 'text-stone-400 line-through' : 'text-stone-700'
+                    }`}
+                  >
+                    {tx.items.map((item) => (
+                      <li
+                        key={item.id}
+                        className="flex items-start justify-between gap-2"
+                      >
+                        <span>
+                          <strong>{item.qty}×</strong> {item.menu_name}
+                          {item.toppings.length > 0 && (
+                            <span className="opacity-80">
+                              {' '}
+                              (+{' '}
+                              {item.toppings
+                                .map((t) =>
+                                  t.qty > 1 ? `${t.name} ×${t.qty}` : t.name
+                                )
+                                .join(', ')}
+                              )
+                            </span>
+                          )}
+                        </span>
+                        <span className="shrink-0 font-semibold">
+                          {formatRupiah(item.subtotal)}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+
+                  {tx.payment_method === PAYMENT_METHODS.CASH && !isVoided && (
+                    <p className="mt-2 border-t border-stone-100 pt-1.5 text-[11px] text-stone-500">
+                      Bayar {formatRupiah(tx.cash_received)} • Kembalian{' '}
+                      <strong className="text-emerald-700">
+                        {formatRupiah(tx.change_amount)}
+                      </strong>
+                    </p>
+                  )}
+
+                  {isVoided ? (
+                    <div className="mt-2.5 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-900">
+                      <strong>Alasan batal:</strong> {tx.void_reason || '-'}
+                    </div>
+                  ) : (
+                    <div className="mt-2.5 border-t border-stone-100 pt-2.5">
+                      <button
+                        type="button"
+                        onClick={() => setSelectedTxToVoid(tx)}
+                        className="flex min-h-[48px] w-full items-center justify-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50/70 px-3 text-xs font-extrabold text-rose-700 transition hover:bg-rose-100 active:scale-[0.98]"
+                      >
+                        <Ban className="h-4 w-4" />
+                        <span>Batalkan Transaksi (Void)</span>
+                      </button>
+                    </div>
+                  )}
+                </article>
+              );
+            })}
+          </div>
+        )}
       </section>
 
       {/* Status Penyimpanan Lokal di HP */}
@@ -187,6 +408,13 @@ export function LaporanPage() {
           </div>
         </div>
       </section>
+
+      {/* Bottom Sheet Alasan Pembatalan Transaksi */}
+      <VoidTransactionSheet
+        transaction={selectedTxToVoid}
+        onClose={() => setSelectedTxToVoid(null)}
+        onConfirmVoid={handleConfirmVoid}
+      />
     </div>
   );
 }

@@ -18,6 +18,7 @@ import {
   MENU_CATEGORIES,
   ORDER_TYPES,
   PAYMENT_METHODS,
+  TRANSACTION_STATUS,
 } from '../db/db';
 import {
   getTodayTransactionsWithItems,
@@ -141,13 +142,21 @@ export function KasirPage() {
       : 0;
   const totalCartAmount = itemsSubtotal + takeawayFee;
 
+  const activeTodayTransactions = useMemo(
+    () =>
+      todayTransactions.filter(
+        (tx) => tx.status !== TRANSACTION_STATUS.VOIDED
+      ),
+    [todayTransactions]
+  );
+
   const todayTotalSales = useMemo(
     () =>
-      todayTransactions.reduce(
+      activeTodayTransactions.reduce(
         (sum, tx) => sum + (Number(tx.total_amount) || 0),
         0
       ),
-    [todayTransactions]
+    [activeTodayTransactions]
   );
 
   const handleAddToCart = (entry) => {
@@ -266,7 +275,7 @@ export function KasirPage() {
             Kasir Kilat
           </h2>
           <span className="rounded-full bg-orange-100 px-2.5 py-0.5 text-[11px] font-bold text-[#9A3412]">
-            {todayTransactions.length} transaksi hari ini
+            {activeTodayTransactions.length} transaksi hari ini
           </span>
         </div>
 
@@ -422,75 +431,105 @@ export function KasirPage() {
           </div>
         ) : (
           <div className="space-y-2.5">
-            {todayTransactions.map((tx) => (
-              <article
-                key={tx.id}
-                className="rounded-2xl border border-stone-200 bg-white p-3.5 shadow-xs"
-              >
-                <div className="flex items-start justify-between gap-2">
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="inline-flex items-center gap-1 rounded-full bg-stone-100 px-2 py-0.5 text-[11px] font-semibold text-stone-700">
-                      <Clock className="h-3 w-3" />
-                      {formatJam(tx.created_at)}
-                    </span>
-                    <span className="rounded-full bg-orange-100 px-2 py-0.5 text-[11px] font-bold text-[#9A3412]">
-                      {tx.order_type === ORDER_TYPES.TAKEAWAY
-                        ? 'Bungkus'
-                        : 'Makan di Tempat'}
-                    </span>
-                    <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-bold text-emerald-800">
-                      {PAYMENT_LABELS[tx.payment_method] || tx.payment_method}
-                    </span>
-                  </div>
-                  <p className="shrink-0 text-sm font-extrabold text-stone-900">
-                    {formatRupiah(tx.total_amount)}
-                  </p>
-                </div>
-
-                <ul className="mt-2 space-y-1 text-xs text-stone-700">
-                  {tx.items.map((item) => (
-                    <li
-                      key={item.id}
-                      className="flex items-start justify-between gap-2"
+            {todayTransactions.map((tx) => {
+              const isVoided = tx.status === TRANSACTION_STATUS.VOIDED;
+              return (
+                <article
+                  key={tx.id}
+                  className={`rounded-2xl border p-3.5 shadow-xs ${
+                    isVoided
+                      ? 'border-rose-200 bg-rose-50/40'
+                      : 'border-stone-200 bg-white'
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="inline-flex items-center gap-1 rounded-full bg-stone-100 px-2 py-0.5 text-[11px] font-semibold text-stone-700">
+                        <Clock className="h-3 w-3" />
+                        {formatJam(tx.created_at)}
+                      </span>
+                      <span className="rounded-full bg-orange-100 px-2 py-0.5 text-[11px] font-bold text-[#9A3412]">
+                        {tx.order_type === ORDER_TYPES.TAKEAWAY
+                          ? 'Bungkus'
+                          : 'Makan di Tempat'}
+                      </span>
+                      <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-bold text-emerald-800">
+                        {PAYMENT_LABELS[tx.payment_method] || tx.payment_method}
+                      </span>
+                      {isVoided && (
+                        <span className="rounded-full bg-rose-600 px-2 py-0.5 text-[11px] font-extrabold text-white">
+                          Dibatalkan
+                        </span>
+                      )}
+                    </div>
+                    <p
+                      className={`shrink-0 text-sm font-extrabold ${
+                        isVoided
+                          ? 'text-stone-400 line-through'
+                          : 'text-stone-900'
+                      }`}
                     >
-                      <span>
-                        <strong>{item.qty}×</strong> {item.menu_name}
-                        {item.toppings.length > 0 && (
-                          <span className="text-stone-500">
-                            {' '}
-                            (+{' '}
-                            {item.toppings
-                              .map((t) =>
-                                t.qty > 1 ? `${t.name} ×${t.qty}` : t.name
-                              )
-                              .join(', ')}
-                            )
-                          </span>
-                        )}
-                      </span>
-                      <span className="shrink-0 font-semibold text-stone-600">
-                        {formatRupiah(item.subtotal)}
-                      </span>
-                    </li>
-                  ))}
-                  {Number(tx.takeaway_fee) > 0 && (
-                    <li className="flex justify-between text-stone-500">
-                      <span>Biaya bungkus</span>
-                      <span>{formatRupiah(tx.takeaway_fee)}</span>
-                    </li>
-                  )}
-                </ul>
+                      {formatRupiah(tx.total_amount)}
+                    </p>
+                  </div>
 
-                {tx.payment_method === PAYMENT_METHODS.CASH && (
-                  <p className="mt-2 border-t border-stone-100 pt-1.5 text-[11px] text-stone-500">
-                    Bayar {formatRupiah(tx.cash_received)} • Kembalian{' '}
-                    <strong className="text-emerald-700">
-                      {formatRupiah(tx.change_amount)}
-                    </strong>
-                  </p>
-                )}
-              </article>
-            ))}
+                  <ul
+                    className={`mt-2 space-y-1 text-xs ${
+                      isVoided
+                        ? 'text-stone-400 line-through'
+                        : 'text-stone-700'
+                    }`}
+                  >
+                    {tx.items.map((item) => (
+                      <li
+                        key={item.id}
+                        className="flex items-start justify-between gap-2"
+                      >
+                        <span>
+                          <strong>{item.qty}×</strong> {item.menu_name}
+                          {item.toppings.length > 0 && (
+                            <span className="opacity-80">
+                              {' '}
+                              (+{' '}
+                              {item.toppings
+                                .map((t) =>
+                                  t.qty > 1 ? `${t.name} ×${t.qty}` : t.name
+                                )
+                                .join(', ')}
+                              )
+                            </span>
+                          )}
+                        </span>
+                        <span className="shrink-0 font-semibold">
+                          {formatRupiah(item.subtotal)}
+                        </span>
+                      </li>
+                    ))}
+                    {Number(tx.takeaway_fee) > 0 && (
+                      <li className="flex justify-between text-stone-500">
+                        <span>Biaya bungkus</span>
+                        <span>{formatRupiah(tx.takeaway_fee)}</span>
+                      </li>
+                    )}
+                  </ul>
+
+                  {isVoided ? (
+                    <p className="mt-2 border-t border-rose-200/70 pt-1.5 text-[11px] text-rose-800">
+                      Alasan batal: <strong>{tx.void_reason || '-'}</strong>
+                    </p>
+                  ) : (
+                    tx.payment_method === PAYMENT_METHODS.CASH && (
+                      <p className="mt-2 border-t border-stone-100 pt-1.5 text-[11px] text-stone-500">
+                        Bayar {formatRupiah(tx.cash_received)} • Kembalian{' '}
+                        <strong className="text-emerald-700">
+                          {formatRupiah(tx.change_amount)}
+                        </strong>
+                      </p>
+                    )
+                  )}
+                </article>
+              );
+            })}
           </div>
         )}
       </section>

@@ -12,6 +12,16 @@ import {
 export const TAKEAWAY_FEE_AMOUNT = 1000;
 
 /**
+ * Mengembalikan string tanggal lokal format YYYY-MM-DD (aman untuk WIB/WITA/WIT).
+ */
+export function getLocalDateKey(date = new Date()) {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
+/**
  * Mengecek apakah ISO timestamp berada pada hari lokal yang sama (aman untuk WIB/WITA/WIT).
  */
 export function isSameLocalDay(isoString, referenceDate = new Date()) {
@@ -211,10 +221,16 @@ export async function getTodaySummary(referenceDate = new Date()) {
     db.expenses.toArray(),
   ]);
 
-  const todayCompletedTx = allTransactions.filter(
-    (tx) =>
-      isSameLocalDay(tx.created_at, referenceDate) &&
-      tx.status !== TRANSACTION_STATUS.VOIDED
+  const todayAllTx = allTransactions.filter((tx) =>
+    isSameLocalDay(tx.created_at, referenceDate)
+  );
+
+  const todayCompletedTx = todayAllTx.filter(
+    (tx) => tx.status !== TRANSACTION_STATUS.VOIDED
+  );
+
+  const todayVoidedTx = todayAllTx.filter(
+    (tx) => tx.status === TRANSACTION_STATUS.VOIDED
   );
 
   const todayExpenses = allExpenses.filter((exp) =>
@@ -238,9 +254,16 @@ export async function getTodaySummary(referenceDate = new Date()) {
     }
   }
 
+  const voidedTotal = todayVoidedTx.reduce(
+    (sum, tx) => sum + (Number(tx.total_amount) || 0),
+    0
+  );
+
   let totalExpenses = 0;
   let laciExpenses = 0;
   let transferExpenses = 0;
+  let bahanExpenses = 0;
+  let operasionalExpenses = 0;
   let priveExpenses = 0;
   let kasbonExpenses = 0;
 
@@ -252,7 +275,11 @@ export async function getTodaySummary(referenceDate = new Date()) {
     } else {
       transferExpenses += amount;
     }
-    if (exp.category === EXPENSE_CATEGORIES.PRIVE) {
+    if (exp.category === EXPENSE_CATEGORIES.BAHAN) {
+      bahanExpenses += amount;
+    } else if (exp.category === EXPENSE_CATEGORIES.OPERASIONAL) {
+      operasionalExpenses += amount;
+    } else if (exp.category === EXPENSE_CATEGORIES.PRIVE) {
       priveExpenses += amount;
     } else if (exp.category === EXPENSE_CATEGORIES.KASBON) {
       kasbonExpenses += amount;
@@ -265,6 +292,8 @@ export async function getTodaySummary(referenceDate = new Date()) {
 
   return {
     transactionCount: todayCompletedTx.length,
+    voidedCount: todayVoidedTx.length,
+    voidedTotal,
     expenseCount: todayExpenses.length,
     totalSales,
     cashSales,
@@ -274,9 +303,112 @@ export async function getTodaySummary(referenceDate = new Date()) {
     totalExpenses,
     laciExpenses,
     transferExpenses,
+    bahanExpenses,
+    operasionalExpenses,
     priveExpenses,
     kasbonExpenses,
     warungExpenses,
     netCash,
   };
+}
+
+/**
+ * Membatalkan transaksi tanpa menghapus data (status menjadi 'voided' dengan alasan wajib).
+ */
+export async function voidTransaction({ transactionId, reason }) {
+  const cleanReason = String(reason || '').trim();
+  if (!transactionId) {
+    throw new Error('Transaksi tidak ditemukan.');
+  }
+  if (!cleanReason) {
+    throw new Error('Alasan pembatalan wajib diisi.');
+  }
+
+  const existing = await db.transactions.get(transactionId);
+  if (!existing) {
+    throw new Error('Data transaksi tidak ditemukan di HP ini.');
+  }
+  if (existing.status === TRANSACTION_STATUS.VOIDED) {
+    throw new Error('Transaksi ini sudah pernah dibatalkan.');
+  }
+
+  await db.transactions.update(transactionId, {
+    status: TRANSACTION_STATUS.VOIDED,
+    void_reason: cleanReason,
+    updated_at: new Date().toISOString(),
+    sync_status: SYNC_STATUS.PENDING,
+  });
+
+  return db.transactions.get(transactionId);
+}
+
+/**
+ * Menyimpan atau memperbarui catatan Tutup Warung hari ini ke tabel daily_closings.
+ */
+export async function saveDailyClosing({
+  dateKey = getLocalDateKey(),
+  openingCash = 0,
+  expectedCash = 0,
+  actualCash = 0,
+  totalSales = 0,
+  totalExpenses = 0,
+  netCash = 0,
+}) {
+  const cleanOpening = Math.max(0, Math.round(Number(openingCash) || 0));
+  const cleanExpected = Math.round(Number(expectedCash) || 0);
+  const cleanActual = Math.max(0, Math.round(Number(actualCash) || 0));
+  const discrepancy = cleanActual - cleanExpected;
+
+  const existingForDate = await db.daily_closings
+    .where('date')
+    .equals(dateKey)
+    .first();
+
+  if (existingForDate) {
+    await db.daily_closings.update(existingForDate.id, {
+      opening_cash: cleanOpening,
+      expected_cash: cleanExpected,
+      actual_cash: cleanActual,
+      discrepancy,
+      total_sales: Math.round(Number(totalSales) || 0),
+      total_expenses: Math.round(Number(totalExpenses) || 0),
+      net_cash: Math.round(Number(netCash) || 0),
+      updated_at: new Date().toISOString(),
+      sync_status: SYNC_STATUS.PENDING,
+    });
+    return db.daily_closings.get(existingForDate.id);
+  }
+
+  const record = createOperationalRecord({
+    date: dateKey,
+    opening_cash: cleanOpening,
+    expected_cash: cleanExpected,
+    actual_cash: cleanActual,
+    discrepancy,
+    total_sales: Math.round(Number(totalSales) || 0),
+    total_expenses: Math.round(Number(totalExpenses) || 0),
+    net_cash: Math.round(Number(netCash) || 0),
+    sync_status: SYNC_STATUS.PENDING,
+  });
+
+  await db.daily_closings.add(record);
+  return record;
+}
+
+/**
+ * Mengambil catatan Tutup Warung untuk hari ini (jika sudah pernah disimpan).
+ */
+export async function getTodayDailyClosing(referenceDate = new Date()) {
+  const dateKey = getLocalDateKey(referenceDate);
+  return (await db.daily_closings.where('date').equals(dateKey).first()) || null;
+}
+
+/**
+ * Mengambil daftar riwayat Tutup Warung terbaru (terbaru di atas).
+ */
+export async function getRecentDailyClosings(limit = 7) {
+  const all = await db.daily_closings.toArray();
+  return all
+    .sort((a, b) => String(b.date).localeCompare(String(a.date)))
+    .slice(0, limit);
 }
